@@ -90,6 +90,12 @@ export function SignInView() {
     setErrorMsg('');
   }, [lockedSchoolSlug, realm]);
 
+  useEffect(() => {
+    if (isOnline && errorMsg && /offline|cannot reach/i.test(errorMsg)) {
+      setErrorMsg('');
+    }
+  }, [isOnline, errorMsg]);
+
   const handleProviderSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');

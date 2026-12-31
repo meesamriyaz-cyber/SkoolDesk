@@ -1030,6 +1030,42 @@ export function CampusProvider({ children }) {
     return () => window.clearInterval(timer);
   }, [activeScopeKey, pendingCount, session.authenticated, syncPendingMutations]);
 
+  // Auto-recovery probe strictly while marked offline (handles Render cold starts & brief drops on Sign-In)
+  useEffect(() => {
+    if (isOnline) return undefined;
+    let cancelled = false;
+    let probing = false;
+    const checkRecovery = async () => {
+      if (cancelled || probing) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      probing = true;
+      try {
+        const reachable = await probeBackendReachable(resolveApiUrl('/api/health'));
+        if (cancelled || !reachable) return;
+        setIsOnline(true);
+        queryClient.invalidateQueries({ queryKey: ['schools'] });
+        queryClient.invalidateQueries({ queryKey: ['authStatus'] });
+        const sess = sessionRef.current;
+        const user = currentUserRef.current;
+        if (sess.realm === 'school' && sess.authenticated && user?.id) {
+          const result = await syncPendingMutations({ skipProbe: true, manual: false });
+          if (result.syncedCount === 0) {
+            queryClient.invalidateQueries({ queryKey: ['workspace', sess.schoolId, user.id] });
+            queryClient.invalidateQueries({ queryKey: ['messages', sess.schoolId, user.id] });
+          }
+        }
+      } finally {
+        probing = false;
+      }
+    };
+    const timer = window.setInterval(checkRecovery, 8000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isOnline, queryClient, syncPendingMutations]);
+
   const retryFailedMutation = useCallback(
     async (id) => {
       await updateOutboxMutation(id, { status: 'pending', lastError: '' });

@@ -133,7 +133,7 @@ export function isOnlineOnlyPath(path) {
 /**
  * Lightweight reachability probe using /api/health (never cached).
  */
-export async function probeBackendReachable(healthUrl, timeoutMs = 4500) {
+export async function probeBackendReachable(healthUrl, timeoutMs = 8000) {
   if (typeof fetch !== 'function') return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return false;
