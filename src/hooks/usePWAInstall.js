@@ -11,8 +11,11 @@ function checkIsTauri() {
 
 function checkIsStandalone() {
   if (typeof window === 'undefined') return false;
+  const matchMode = (mode) => Boolean(window.matchMedia?.(`(display-mode: ${mode})`).matches);
   return Boolean(
-    window.matchMedia?.('(display-mode: standalone)').matches ||
+    matchMode('standalone') ||
+      matchMode('minimal-ui') ||
+      matchMode('window-controls-overlay') ||
       window.navigator?.standalone === true
   );
 }
@@ -25,7 +28,10 @@ export function usePWAInstall() {
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
 
-    setIsInstalled(checkIsStandalone() || checkIsTauri());
+    const updateInstalledState = () => {
+      setIsInstalled(checkIsStandalone() || checkIsTauri());
+    };
+    updateInstalledState();
 
     const ua = String(window.navigator?.userAgent || '').toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(ua));
@@ -40,10 +46,18 @@ export function usePWAInstall() {
       setDeferredPrompt(null);
     };
 
+    const mql = window.matchMedia?.('(display-mode: standalone)');
+    if (mql?.addEventListener) {
+      mql.addEventListener('change', updateInstalledState);
+    }
+
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
+      if (mql?.removeEventListener) {
+        mql.removeEventListener('change', updateInstalledState);
+      }
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };

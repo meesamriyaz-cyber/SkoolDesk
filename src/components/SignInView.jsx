@@ -3,6 +3,7 @@ import { useCampus } from '../context/CampusContext';
 import { getContrastTextColor } from '../data/campusData';
 import { SchoolLogo } from './SchoolLogo';
 import { PWAInstallButton } from './PWAInstallButton';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   PROVIDER_EMAIL,
   PROVIDER_FRONTEND_HOST,
@@ -62,6 +63,7 @@ export function SignInView() {
     devicePendingCount,
   } = useCampus();
 
+  const { isInstalled } = usePWAInstall();
   const lockedSchoolSlug =
     storedSchoolSlug || (schoolId && schoolId !== 'platform' ? schoolId : '');
   const isSchoolMode = realm === 'school' && Boolean(lockedSchoolSlug);
@@ -583,13 +585,15 @@ export function SignInView() {
                   <span className="font-mono text-mono-sm text-light-on-surface-variant truncate">
                     School route: /{selectedSchoolSummary?.id}
                   </span>
-                  <button
-                    type="button"
-                    onClick={exitToPlatformRoot}
-                    className="font-body text-label-md text-light-on-surface-variant hover:text-light-on-surface underline cursor-pointer shrink-0"
-                  >
-                    Back to {PROVIDER_NAME}
-                  </button>
+                  {!isInstalled && (
+                    <button
+                      type="button"
+                      onClick={exitToPlatformRoot}
+                      className="font-body text-label-md text-light-on-surface-variant hover:text-light-on-surface underline cursor-pointer shrink-0"
+                    >
+                      Back to {PROVIDER_NAME}
+                    </button>
+                  )}
                 </div>
                 <div className="pt-gutter-xs">
                   <PWAInstallButton />
