@@ -12,7 +12,15 @@
 const CACHE_VERSION = '__CACHE_VERSION__';
 const SHELL_CACHE = `campuscare-shell-${CACHE_VERSION}`;
 const FONT_CACHE = 'campuscare-fonts-v1';
-const PRECACHE_ASSETS = ['/', '/index.html', '/cutting-edge-logo.png', '/manifest.webmanifest'];
+const PRECACHE_ASSETS = [
+  '/',
+  '/index.html',
+  '/cutting-edge-logo.png',
+  '/pwa-192x192.png',
+  '/pwa-512x512.png',
+  '/apple-touch-icon.png',
+  '/manifest.webmanifest',
+];
 const INJECTED_ASSETS = /*__PRECACHE_ASSETS__*/ [];
 
 self.addEventListener('install', (event) => {

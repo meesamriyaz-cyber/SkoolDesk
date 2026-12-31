@@ -12,7 +12,7 @@ Builds a lightweight Windows desktop app (`.msi` and `.exe` NSIS installers) wra
 ## Build Locally on Windows
 
 ```powershell
-npm ci
+npm install --no-audit --no-fund
 npx @tauri-apps/cli@2 build
 ```
 
@@ -29,7 +29,17 @@ npx @tauri-apps/cli@2 build
 
 ## Build on GitHub Actions (recommended, no local Rust needed)
 
-Push these files to GitHub, open the **Actions** tab, select **Build Windows Desktop (Tauri)**, and click **Run workflow**. Download the `skooldesk-windows-installers` artifact containing both `.msi` and `.exe` files (ready to upload to `https://apps.cuttingedge-enterprises.in`).
+Push these files to GitHub, open the **Actions** tab, select **Build Windows Desktop (Tauri)**, and click **Run workflow**. Download the `skooldesk-windows-installers` artifact containing:
+- `.exe` (NSIS) and `.msi` installers
+- `SHA256SUMS.txt`
+- `latest.json`
+
+Upload those files alongside `desktop-portal/index.html` and `desktop-portal/skooldesk-icon.png` to `https://apps.cuttingedge-enterprises.in`. Pushing a tag like `tauri-v1.0.0` also attaches the same files to a GitHub Release automatically.
+
+## Optional: Windows Code Signing & Auto-Updates
+
+- **Code signing (removes SmartScreen warning):** Add `WINDOWS_CERTIFICATE_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD` under **GitHub → Settings → Secrets and variables → Actions**. The workflow automatically signs both `.exe` and `.msi` installers and sets `"signed": true` in `latest.json`.
+- **In-app auto-updater (`tauri-plugin-updater`):** Generate a signing keypair locally with `npx @tauri-apps/cli@2 signer generate -w ~/.tauri/skooldesk.key`, store the private key in GitHub Secrets, and share only the public key when ready to enable automatic desktop updates from `https://apps.cuttingedge-enterprises.in/latest.json`.
 
 ## Backend CORS
 

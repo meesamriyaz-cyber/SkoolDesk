@@ -4,6 +4,7 @@ import { isSchoolModuleActive } from '../data/moduleCatalog';
 import { useCampus } from '../context/CampusContext';
 import { SchoolLogo } from './SchoolLogo';
 import { OfflineSyncBar } from './OfflineSyncBar';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export function AppShell({ children }) {
   const {
@@ -366,6 +367,8 @@ export function AppShell({ children }) {
                       </span>
                       <span>{isFetchingWorkspace ? 'Syncing...' : 'Refresh data'}</span>
                     </button>
+
+                    <PWAInstallButton variant="menu" onAction={() => setMenuOpen(false)} />
 
                     <button
                       type="button"

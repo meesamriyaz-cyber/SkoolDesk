@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useCampus } from '../context/CampusContext';
 import { getContrastTextColor } from '../data/campusData';
 import { SchoolLogo } from './SchoolLogo';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   PROVIDER_EMAIL,
   PROVIDER_FRONTEND_HOST,
@@ -367,6 +368,7 @@ export function SignInView() {
               >
                 {submitting ? 'Signing in...' : 'Sign in'}
               </button>
+              <PWAInstallButton />
             </form>
           ) : (
             <div className="flex flex-col gap-gutter-md">
@@ -588,6 +590,9 @@ export function SignInView() {
                   >
                     Back to {PROVIDER_NAME}
                   </button>
+                </div>
+                <div className="pt-gutter-xs">
+                  <PWAInstallButton />
                 </div>
               </div>
             </div>

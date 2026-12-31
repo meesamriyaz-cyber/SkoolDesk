@@ -1,0 +1,20 @@
+{
+  "product": "SkoolDesk",
+  "version": "1.0.0",
+  "releasedAt": "2026-12-30T00:00:00Z",
+  "platform": "windows-x64",
+  "signed": false,
+  "webPortalUrl": "https://schools.cuttingedge-enterprises.in",
+  "downloads": {
+    "nsis": {
+      "fileName": "SkoolDesk_1.0.0_x64-setup.exe",
+      "sizeBytes": null,
+      "sha256": ""
+    },
+    "msi": {
+      "fileName": "SkoolDesk_1.0.0_x64_en-US.msi",
+      "sizeBytes": null,
+      "sha256": ""
+    }
+  }
+}
