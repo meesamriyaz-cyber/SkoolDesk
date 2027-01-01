@@ -3,6 +3,7 @@ import { AppShell } from './components/AppShell';
 import { AttendanceRollView } from './components/AttendanceRollView';
 import { CampusSettingsView } from './components/CampusSettingsView';
 import { CareDeskView } from './components/CareDeskView';
+import { EconomicsMISView } from './components/EconomicsMISView';
 import { FeesView } from './components/FeesView';
 import { GradebookView } from './components/GradebookView';
 import { MessagesView } from './components/MessagesView';
@@ -28,6 +29,9 @@ function WorkspaceRouter() {
   }, []);
 
   const renderView = () => {
+    if (role === 'director') {
+      return <EconomicsMISView />;
+    }
     switch (view) {
       case 'students':
         return <StudentsView />;
@@ -51,6 +55,8 @@ function WorkspaceRouter() {
         return <MessagesView />;
       case 'settings':
         return <CampusSettingsView />;
+      case 'mis':
+        return <EconomicsMISView />;
       case 'overview':
       default:
         return <OverviewView />;

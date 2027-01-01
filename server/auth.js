@@ -8,6 +8,7 @@ const SESSION_SECRET =
 const VALID_ROLES = new Set([
   'saas_admin',
   'school_admin',
+  'director',
   'admin',
   'faculty',
   'finance',
@@ -17,6 +18,7 @@ const VALID_ROLES = new Set([
 
 const SCHOOL_ROLES = new Set([
   'school_admin',
+  'director',
   'admin',
   'faculty',
   'finance',

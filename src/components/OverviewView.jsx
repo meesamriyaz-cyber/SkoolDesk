@@ -6,6 +6,7 @@ import { SchoolAdminWorkspace } from './workspaces/SchoolAdminWorkspace';
 import { StudentWorkspace } from './workspaces/StudentWorkspace';
 import { TeacherWorkspace } from './workspaces/TeacherWorkspace';
 import { ParentPortalView } from './ParentPortalView';
+import { EconomicsMISView } from './EconomicsMISView';
 import { LeaveStatusBadge, NoticesFeed } from './workspaces/SharedWorkflowPanels';
 import {
   formatCutoffLabel,
@@ -40,6 +41,9 @@ export function OverviewView() {
 
   if (role === 'school_admin') {
     return <SchoolAdminWorkspace />;
+  }
+  if (role === 'director') {
+    return <EconomicsMISView />;
   }
   if (role === 'faculty') {
     return <TeacherWorkspace />;
@@ -107,6 +111,16 @@ export function OverviewView() {
           </h1>
         </div>
         <div className="flex items-center gap-gutter-sm">
+          <button
+            type="button"
+            onClick={() => setView('mis')}
+            className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low transition-colors duration-state-change cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              monitoring
+            </span>
+            <span className="font-body text-label-lg">Board MIS</span>
+          </button>
           <button
             type="button"
             onClick={() => setView('messages')}

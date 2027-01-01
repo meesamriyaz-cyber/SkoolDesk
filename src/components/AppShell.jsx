@@ -154,7 +154,7 @@ export function AppShell({ children }) {
           {/* Centered Role-Specific Navigation */}
           <nav
             aria-label="Main navigation"
-            className="flex items-center gap-gutter-xs p-gutter-xs rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+            className="flex items-center gap-0.5 p-gutter-xs rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant overflow-x-auto max-w-full"
           >
             {navItems.map((item) => {
               const active = isNavActive(item.id);
@@ -165,7 +165,7 @@ export function AppShell({ children }) {
                   type="button"
                   onClick={() => setView(item.id)}
                   aria-current={active ? 'page' : undefined}
-                  className={`px-gutter-md py-gutter-xs rounded-full transition-colors duration-state-change whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary ${
+                  className={`px-gutter-sm lg:px-gutter-md py-gutter-xs rounded-full transition-colors duration-state-change whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary ${
                     active
                       ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface shadow-sm'
                       : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
@@ -753,9 +753,11 @@ export function AppShell({ children }) {
       {/* Mobile Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-20 bg-light-surface-container-lowest dark:bg-dark-surface-container border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-xs sm:px-gutter-sm pt-gutter-xs safe-bottom grid grid-cols-5 gap-1"
+        className={`md:hidden fixed bottom-0 inset-x-0 z-20 bg-light-surface-container-lowest dark:bg-dark-surface-container border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-xs sm:px-gutter-sm pt-gutter-xs safe-bottom ${role === 'director' ? 'flex items-center justify-center' : 'grid grid-cols-5 gap-1'}`}
       >
-        {(role === 'parent'
+        {(role === 'director'
+          ? [{ id: 'mis', label: 'Board MIS', icon: 'monitoring' }]
+          : role === 'parent'
           ? [
               { id: 'overview', label: 'Portal', icon: 'home' },
               { id: 'care', label: 'Pickup', icon: 'directions_bus' },
@@ -832,28 +834,30 @@ export function AppShell({ children }) {
             </button>
           );
         })}
-        <button
-          type="button"
-          aria-label="More navigation options"
-          aria-expanded={mobileMoreOpen}
-          onClick={() => setMobileMoreOpen((o) => !o)}
-          className={`relative flex flex-col items-center justify-center min-w-0 py-1.5 px-1 rounded-full transition-colors duration-state-change ${
-            mobileMoreOpen
-              ? 'bg-light-surface-variant dark:bg-dark-surface-variant text-light-primary dark:text-dark-primary'
-              : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-          }`}
-        >
-          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-            {mobileMoreOpen ? 'close' : 'apps'}
-          </span>
-          <span className="font-body text-[11px] leading-tight truncate max-w-full">
-            More
-          </span>
-        </button>
+        {role !== 'director' && (
+          <button
+            type="button"
+            aria-label="More navigation options"
+            aria-expanded={mobileMoreOpen}
+            onClick={() => setMobileMoreOpen((o) => !o)}
+            className={`relative flex flex-col items-center justify-center min-w-0 py-1.5 px-1 rounded-full transition-colors duration-state-change ${
+              mobileMoreOpen
+                ? 'bg-light-surface-variant dark:bg-dark-surface-variant text-light-primary dark:text-dark-primary'
+                : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+              {mobileMoreOpen ? 'close' : 'apps'}
+            </span>
+            <span className="font-body text-[11px] leading-tight truncate max-w-full">
+              More
+            </span>
+          </button>
+        )}
       </nav>
 
       {/* Mobile "More" Bottom Sheet Drawer */}
-      {mobileMoreOpen && (
+      {mobileMoreOpen && role !== 'director' && (
         <div
           role="dialog"
           aria-modal="true"
@@ -902,6 +906,12 @@ export function AppShell({ children }) {
                   label: 'Gate & Care',
                   icon: 'health_and_safety',
                   show: true,
+                },
+                {
+                  id: 'mis',
+                  label: 'Board MIS',
+                  icon: 'monitoring',
+                  show: role === 'director' || role === 'admin' || role === 'finance',
                 },
                 {
                   id: 'accounting',

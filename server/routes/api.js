@@ -15,6 +15,13 @@ import {
   recordRateLimitHit,
   sendRateLimited,
 } from '../rateLimiter.js';
+import { computeSchoolEconomicsMIS } from '../misEngine.js';
+import {
+  isSchoolModuleActive,
+  isSchoolModuleLicensed,
+} from '../modules/moduleRegistry.js';
+import { getSchoolLedger } from '../modules/accounting/accountingStore.js';
+import { getSchoolTransport } from '../modules/transport/transportStore.js';
 import {
   addCareItemInDb,
   addStudentNoteInDb,
@@ -57,6 +64,7 @@ import {
   getPlatformOverviewInDb,
   getRecipientEmailsForAudienceInDb,
   getSchoolAuditLogInDb,
+  getSchoolMisInputsInDb,
   getSchoolRecord,
   getSchoolsDirectory,
   getSchoolUsersPublic,
@@ -786,7 +794,10 @@ router.patch(
       return res.status(400).json({ error: 'You cannot disable your own active admin account.' });
     }
     const nextStatus = req.body?.status === 'Disabled' ? 'Disabled' : 'Active';
-    await updateSchoolUserStatusInDb(req.auth.schoolId, target.id, nextStatus);
+    const updated = await updateSchoolUserStatusInDb(req.auth.schoolId, target.id, nextStatus);
+    if (updated?.error) {
+      return res.status(409).json({ error: updated.error });
+    }
     if (nextStatus === 'Disabled') {
       disconnectUserSockets(req.auth.schoolId, target.id, 'Account disabled.');
     }
@@ -2135,6 +2146,59 @@ router.get(
     const payload = await getSchoolAuditLogInDb(req.auth.schoolId, limit);
     res.setHeader('Cache-Control', 'no-store');
     res.json(payload);
+  })
+);
+
+router.get(
+  '/workspace/mis',
+  requireAuth,
+  requireSchoolTenant,
+  requireRoles('director', 'admin', 'finance'),
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const inputs = await getSchoolMisInputsInDb(req.auth.schoolId);
+    if (!inputs) {
+      return res.status(404).json({ error: 'School record not found.' });
+    }
+
+    const accountingLicensed = isSchoolModuleLicensed(inputs.school, 'accounting');
+    const accountingActive = accountingLicensed && isSchoolModuleActive(inputs.school, 'accounting');
+    const transportLicensed = isSchoolModuleLicensed(inputs.school, 'transport');
+    const transportActive = transportLicensed && isSchoolModuleActive(inputs.school, 'transport');
+
+    let ledger = null;
+    let transport = null;
+
+    if (accountingActive) {
+      try {
+        ledger = await getSchoolLedger(req.auth.schoolId);
+      } catch (err) {
+        console.warn('[MIS] Failed to load accounting ledger:', err?.message || err);
+      }
+    }
+
+    if (transportActive) {
+      try {
+        transport = await getSchoolTransport(req.auth.schoolId);
+      } catch (err) {
+        console.warn('[MIS] Failed to load transport state:', err?.message || err);
+      }
+    }
+
+    const report = computeSchoolEconomicsMIS({
+      ...inputs,
+      ledger,
+      transport,
+      modules: {
+        accountingLicensed,
+        accountingActive,
+        transportLicensed,
+        transportActive,
+      },
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(report);
   })
 );
 

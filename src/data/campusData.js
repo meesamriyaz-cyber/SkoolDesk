@@ -17,6 +17,7 @@ export const ROLE_ORDER = ['school_admin', 'admin', 'faculty', 'finance', 'stude
 
 export const ROLE_META = {
   school_admin: { label: 'School Admin' },
+  director: { label: 'Director / Founder' },
   admin: { label: 'Principal' },
   faculty: { label: 'Teacher' },
   finance: { label: 'Accountant' },
@@ -34,8 +35,12 @@ export const NAV_ITEMS_BY_ROLE = {
     { id: 'messages', label: 'Messages' },
     { id: 'care', label: 'Gate & Fleet' },
   ],
+  director: [
+    { id: 'mis', label: 'Board MIS' },
+  ],
   admin: [
     { id: 'overview', label: 'Principal Desk' },
+    { id: 'mis', label: 'Board MIS' },
     { id: 'students', label: 'Students' },
     { id: 'timetable', label: 'Timetable' },
     { id: 'fees', label: 'Fees' },
@@ -55,6 +60,7 @@ export const NAV_ITEMS_BY_ROLE = {
   ],
   finance: [
     { id: 'overview', label: 'Accounts Desk' },
+    { id: 'mis', label: 'Board MIS' },
     { id: 'fees', label: 'Fee Ledger' },
     { id: 'accounting', label: 'Accounts & GST' }, // [ACCOUNTING_MODULE]
     { id: 'transport', label: 'Fleet GPS' }, // [TRANSPORT_MODULE]
@@ -551,6 +557,14 @@ export function getSchoolRoleProfiles(school, primaryStudent = null) {
       initials: getInitials(schoolAdminName, 'SA'),
       email: s.schoolAdminEmail || 'admin@school.edu.in',
       workspaceTitle: 'School App & Role Security Console',
+    },
+    director: {
+      label: 'Director / Founder',
+      name: s.directorName || 'Director / Founder',
+      greetingName: 'Board MIS Review',
+      initials: getInitials(s.directorName || 'Director Founder', 'DF'),
+      email: s.directorEmail || 'director@school.edu.in',
+      workspaceTitle: 'Board Economics & MIS Review',
     },
     admin: {
       label: 'Principal',

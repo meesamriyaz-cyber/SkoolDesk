@@ -1098,12 +1098,25 @@ export async function setSchoolUserPasswordHash(schoolId, userId, passwordHash) 
   return findSchoolUserById(safeSchoolId, safeUserId);
 }
 
+async function countActiveDirectorsInSchool(safeSchoolId, excludeUserId = '') {
+  const docs =
+    dbMode === 'mongodb'
+      ? await SchoolUserModel.find({ schoolId: safeSchoolId }).lean()
+      : (localState.users || []).filter((u) => u.schoolId === safeSchoolId);
+  return docs.filter(
+    (u) =>
+      u.role === 'director' &&
+      u.status !== 'Disabled' &&
+      (!excludeUserId || u.id !== excludeUserId)
+  ).length;
+}
+
 export async function createSchoolUserInDb(schoolId, input, passwordHash = '') {
   const safeSchoolId = cleanString(schoolId, 60);
   const email = cleanString(input.email, 120).toLowerCase();
   const name = cleanString(input.name, 90);
   const role = cleanString(input.role, 24);
-  const allowedRoles = ['school_admin', 'admin', 'faculty', 'finance', 'student', 'parent'];
+  const allowedRoles = ['school_admin', 'director', 'admin', 'faculty', 'finance', 'student', 'parent'];
   if (!safeSchoolId || !email || !name || !allowedRoles.includes(role)) {
     return { error: 'Valid name, email, and role are required.' };
   }
@@ -1113,7 +1126,17 @@ export async function createSchoolUserInDb(schoolId, input, passwordHash = '') {
     return { error: 'An account with this email already exists in this school.' };
   }
 
-  const staffRoles = ['school_admin', 'admin', 'faculty', 'finance'];
+  if (role === 'director' && input.status !== 'Disabled') {
+    const activeDirectors = await countActiveDirectorsInSchool(safeSchoolId);
+    if (activeDirectors >= 1) {
+      return {
+        error:
+          'Only one active Director / Founder account is allowed per school. Disable or change the existing Director account first.',
+      };
+    }
+  }
+
+  const staffRoles = ['school_admin', 'director', 'admin', 'faculty', 'finance'];
   if (staffRoles.includes(role)) {
     const school = await getSchoolRecord(safeSchoolId);
     const billing = sanitizeBilling(school?.billing, {});
@@ -1150,11 +1173,13 @@ export async function createSchoolUserInDb(schoolId, input, passwordHash = '') {
     : [];
 
   const title = cleanString(input.title, 100) || (
-    role === 'student'
-      ? `Student${linkedStudentIds[0] ? ` · ${linkedStudentIds[0]}` : ''}`
-      : role === 'parent'
-        ? `Parent${linkedStudentIds[0] ? ` · ${linkedStudentIds[0]}` : ''}`
-        : role.replace('_', ' ')
+    role === 'director'
+      ? 'Director / Founder'
+      : role === 'student'
+        ? `Student${linkedStudentIds[0] ? ` · ${linkedStudentIds[0]}` : ''}`
+        : role === 'parent'
+          ? `Parent${linkedStudentIds[0] ? ` · ${linkedStudentIds[0]}` : ''}`
+          : role.replace('_', ' ')
   );
 
   const newUser = {
@@ -1185,8 +1210,17 @@ export async function updateSchoolUserInDb(schoolId, userId, input = {}) {
   const existing = await findSchoolUserById(safeSchoolId, safeUserId);
   if (!existing) return { error: 'User account not found in this school.' };
 
-  const allowedRoles = ['school_admin', 'admin', 'faculty', 'finance', 'student', 'parent'];
+  const allowedRoles = ['school_admin', 'director', 'admin', 'faculty', 'finance', 'student', 'parent'];
   const nextRole = allowedRoles.includes(input.role) ? input.role : existing.role;
+  if (nextRole === 'director' && existing.status !== 'Disabled') {
+    const activeDirectors = await countActiveDirectorsInSchool(safeSchoolId, safeUserId);
+    if (activeDirectors >= 1) {
+      return {
+        error:
+          'Only one active Director / Founder account is allowed per school. Disable or change the existing Director account first.',
+      };
+    }
+  }
   const nextName = cleanString(input.name, 90) || existing.name;
   const nextTitle =
     typeof input.title === 'string' ? cleanString(input.title, 100) : existing.title || '';
@@ -1223,6 +1257,18 @@ export async function updateSchoolUserStatusInDb(schoolId, userId, status) {
   const safeSchoolId = cleanString(schoolId, 60);
   const safeUserId = cleanString(userId, 64);
   const safeStatus = status === 'Disabled' ? 'Disabled' : 'Active';
+  if (safeStatus === 'Active') {
+    const existing = await findSchoolUserById(safeSchoolId, safeUserId);
+    if (existing && existing.role === 'director') {
+      const activeDirectors = await countActiveDirectorsInSchool(safeSchoolId, safeUserId);
+      if (activeDirectors >= 1) {
+        return {
+          error:
+            'Only one active Director / Founder account is allowed per school. Disable the other Director account first.',
+        };
+      }
+    }
+  }
   if (dbMode === 'mongodb') {
     await SchoolUserModel.updateOne(
       { schoolId: safeSchoolId, id: safeUserId },
@@ -2036,6 +2082,37 @@ function scopeSnapshotForAuth({
       tuitionExempt: cleanSchool.gstProfile?.tuitionExempt !== false,
     },
   };
+
+  // STRICT ISOLATION: Director / Founder receives school branding only; Board MIS is served via /api/workspace/mis
+  if (role === 'director') {
+    return {
+      syncedAt: new Date().toISOString(),
+      todayIso: getServerTodayIso(),
+      currentUser,
+      school: baseSchoolPublic,
+      schools: [formatSchoolPublicSummary(schoolDoc, envPasscode)],
+      triageItems: [],
+      students: [],
+      rollStudents: [],
+      rollSubmitted: false,
+      rollSubmittedAt: '',
+      rollSubmissions: {},
+      gradebook: { '10b': [], '11a': [] },
+      publishedSections: { '10b': false, '11a': false },
+      invoices: [],
+      assignments: [],
+      leaveRequests: [],
+      notices: [],
+      careItems: [],
+      settings: cleanSchool.settings || DEFAULT_SETTINGS,
+      timetable: activeTimetable,
+      notifications: [],
+      parentLabFeePaid: false,
+      parentSlipSigned: false,
+      schoolUsers: [],
+      staffDirectory: [],
+    };
+  }
 
   // STRICT ISOLATION: Individual Student & Parent see ONLY their linked student record(s)
   if (role === 'student' || role === 'parent') {
@@ -6564,6 +6641,71 @@ function safeBackupSchoolObject(schoolDoc) {
   delete copy.paymentSecrets;
   delete copy.webhookSecret;
   return copy;
+}
+
+export async function getSchoolMisInputsInDb(schoolId) {
+  const safeSchoolId = cleanString(schoolId, 60);
+  if (!safeSchoolId) return null;
+
+  let school = null;
+  let students = [];
+  let invoices = [];
+  let users = [];
+  let gradebookEntries = [];
+  let attendanceLogs = [];
+  let leaveRequests = [];
+
+  if (dbMode === 'mongodb') {
+    [
+      school,
+      students,
+      invoices,
+      users,
+      gradebookEntries,
+      attendanceLogs,
+      leaveRequests,
+    ] = await Promise.all([
+      SchoolModel.findOne({ id: safeSchoolId }).lean(),
+      StudentModel.find({ schoolId: safeSchoolId }).lean(),
+      FeeInvoiceModel.find({ schoolId: safeSchoolId }).lean(),
+      SchoolUserModel.find({ schoolId: safeSchoolId }).lean(),
+      GradebookEntryModel.find({ schoolId: safeSchoolId }).lean(),
+      AttendanceLogModel.find({ schoolId: safeSchoolId }).sort({ date: -1 }).limit(90).lean(),
+      LeaveRequestModel.find({ schoolId: safeSchoolId }).lean(),
+    ]);
+  } else {
+    school = (localState.schools || []).find((s) => s.id === safeSchoolId) || null;
+    students = (localState.students || []).filter((s) => s.schoolId === safeSchoolId);
+    invoices = (localState.invoices || []).filter((i) => i.schoolId === safeSchoolId);
+    users = (localState.users || []).filter((u) => u.schoolId === safeSchoolId);
+    gradebookEntries = (localState.gradebookEntries || []).filter(
+      (g) => g.schoolId === safeSchoolId
+    );
+    attendanceLogs = (localState.attendanceLogs || [])
+      .filter((a) => a.schoolId === safeSchoolId)
+      .slice(0, 90);
+    leaveRequests = (localState.leaveRequests || []).filter((l) => l.schoolId === safeSchoolId);
+  }
+
+  if (!school) return null;
+
+  const activeStudents = students.filter((s) => !s.archived);
+  const safeUsers = users.map((u) => ({
+    id: u.id,
+    role: u.role,
+    status: u.status,
+    name: u.name,
+  }));
+
+  return {
+    school,
+    students: activeStudents,
+    invoices,
+    users: safeUsers,
+    gradebookEntries,
+    attendanceLogs,
+    leaveRequests,
+  };
 }
 
 export async function getSchoolAuditLogInDb(schoolId, limit = 120) {

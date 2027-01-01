@@ -17,7 +17,7 @@ import { BulkImportModal } from '../BulkImportModal';
 import { AcademicRolloverPanel } from '../AcademicRolloverPanel';
 import { OutboundNotificationsPanel } from '../OutboundNotificationsPanel';
 
-const ACCOUNT_ROLES = ['school_admin', 'admin', 'faculty', 'finance', 'student', 'parent'];
+const ACCOUNT_ROLES = ['school_admin', 'director', 'admin', 'faculty', 'finance', 'student', 'parent'];
 const ADMIN_TABS = [
   { key: 'users', label: 'Users & Access' },
   { key: 'notices', label: 'Circulars & Alerts' },
@@ -138,13 +138,16 @@ export function SchoolAdminWorkspace() {
 
   const configuredCount = schoolUsers.filter((u) => u.hasPassword).length;
   const activeCount = schoolUsers.filter((u) => u.status !== 'Disabled').length;
+  const activeDirectorUser = schoolUsers.find(
+    (u) => u.role === 'director' && u.status !== 'Disabled'
+  );
 
   const filteredUsers = useMemo(() => {
     const query = userSearch.trim().toLowerCase();
     return schoolUsers.filter((u) => {
       if (
         roleFilter === 'Staff' &&
-        !['school_admin', 'admin', 'faculty', 'finance'].includes(u.role)
+        !['school_admin', 'director', 'admin', 'faculty', 'finance'].includes(u.role)
       ) {
         return false;
       }
@@ -619,11 +622,21 @@ export function SchoolAdminWorkspace() {
                     className="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant px-gutter-sm py-gutter-xs font-body text-body-md"
                   >
                     {ACCOUNT_ROLES.map((r) => (
-                      <option key={r} value={r}>
+                      <option
+                        key={r}
+                        value={r}
+                        disabled={r === 'director' && Boolean(activeDirectorUser)}
+                      >
                         {ROLE_META[r]?.label || r}
+                        {r === 'director' && activeDirectorUser ? ' (1/1 active)' : ''}
                       </option>
                     ))}
                   </select>
+                  {newRole === 'director' && (
+                    <span className="font-body text-body-sm text-light-on-surface-variant">
+                      Read-only Board MIS access only. Max 1 active Director / Founder account per school.
+                    </span>
+                  )}
                 </label>
 
                 <label className="flex flex-col gap-1">
@@ -856,11 +869,18 @@ export function SchoolAdminWorkspace() {
                               onChange={(e) => setEditDraft((p) => ({ ...p, role: e.target.value }))}
                               className="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant px-gutter-sm py-1 font-body text-body-sm disabled:opacity-60"
                             >
-                              {ACCOUNT_ROLES.map((r) => (
-                                <option key={r} value={r}>
-                                  {ROLE_META[r]?.label || r}
-                                </option>
-                              ))}
+                              {ACCOUNT_ROLES.map((r) => {
+                                const directorTaken =
+                                  r === 'director' &&
+                                  Boolean(activeDirectorUser) &&
+                                  activeDirectorUser.id !== editUserId;
+                                return (
+                                  <option key={r} value={r} disabled={directorTaken}>
+                                    {ROLE_META[r]?.label || r}
+                                    {directorTaken ? ' (1/1 active)' : ''}
+                                  </option>
+                                );
+                              })}
                             </select>
                           </label>
                           <label className="flex flex-col gap-1">

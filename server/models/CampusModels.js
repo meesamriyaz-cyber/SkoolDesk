@@ -452,7 +452,7 @@ const SchoolUserSchema = new Schema(
     name: { type: String, required: true, trim: true },
     role: {
       type: String,
-      enum: ['school_admin', 'admin', 'faculty', 'finance', 'student', 'parent'],
+      enum: ['school_admin', 'director', 'admin', 'faculty', 'finance', 'student', 'parent'],
       required: true,
     },
     title: { type: String, default: '' },
