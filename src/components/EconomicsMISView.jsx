@@ -319,7 +319,7 @@ export function EconomicsMISView() {
     setLoading(true);
     setError('');
     try {
-      const data = await apiRequest('/workspace/mis');
+      const data = await apiRequest('/api/workspace/mis');
       setReport(data);
       const actualCol = Number(data?.headline?.collectionRatePct || 85);
       setTargetCollectionPct(Math.min(100, Math.max(50, Math.round(actualCol))));
