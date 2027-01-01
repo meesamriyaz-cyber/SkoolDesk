@@ -1594,6 +1594,10 @@ export async function seedDemoDataForTrialSchoolInDb(schoolId) {
       ? await SchoolUserModel.find({ schoolId: safeSchoolId }).lean()
       : (localState.users || []).filter((u) => u.schoolId === safeSchoolId);
 
+  const priorDemoUserIds = existingUsers
+    .map((u) => String(u.id || ''))
+    .filter((uid) => uid.startsWith('demo-u-'));
+
   const pack = buildTrialDemoPack(existingSchool, existingUsers);
 
   if (dbMode === 'mongodb') {
@@ -1627,7 +1631,13 @@ export async function seedDemoDataForTrialSchoolInDb(schoolId) {
         AttendanceLogModel.deleteMany({ schoolId: safeSchoolId }),
         ConversationModel.deleteMany({ schoolId: safeSchoolId }),
         MessageModel.deleteMany({ schoolId: safeSchoolId }),
-        SchoolUserModel.deleteMany({ schoolId: safeSchoolId, id: { $regex: /^demo-u-/ } }),
+        priorDemoUserIds.length
+          ? SchoolUserModel.bulkWrite(
+              priorDemoUserIds.map((uid) => ({
+                deleteOne: { filter: { schoolId: safeSchoolId, id: uid } },
+              }))
+            )
+          : Promise.resolve(),
       ])
     );
 
