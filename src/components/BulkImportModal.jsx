@@ -2,7 +2,19 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useCampus } from '../context/CampusContext';
 import { downloadSafeCsv } from '../utils/csv';
 import { applyColumnMapping, parseDelimitedText } from '../utils/csvParse';
+import {
+  clearGoogleSheetsToken,
+  getGoogleSheetsAccessToken,
+  getGoogleSheetsUser,
+  signInForGoogleSheets,
+} from '../utils/googleSheetsAuth';
+import {
+  extractSpreadsheetId,
+  fetchGoogleSheetTabs,
+  fetchGoogleSheetValues,
+} from '../utils/googleSheetsRead';
 import { autoMapHeaders, CORE_IMPORT_KEYS, IMPORT_SCHEMAS } from '../utils/importSchemas';
+import { loadXlsxWorkbook } from '../utils/xlsxParse';
 
 const CHUNK_SIZE = 150;
 
@@ -50,6 +62,15 @@ export function BulkImportModal({
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [xlsxWorkbook, setXlsxWorkbook] = useState(null);
+  const [selectedXlsxSheet, setSelectedXlsxSheet] = useState('');
+  const [gsUrl, setGsUrl] = useState('');
+  const [gsSheetId, setGsSheetId] = useState('');
+  const [gsTitle, setGsTitle] = useState('');
+  const [gsTabs, setGsTabs] = useState([]);
+  const [gsSelectedTab, setGsSelectedTab] = useState('');
+  const [gsLoading, setGsLoading] = useState(false);
+  const [gsAccountEmail, setGsAccountEmail] = useState('');
 
   useEffect(() => {
     if (!open) return;
@@ -67,6 +88,15 @@ export function BulkImportModal({
     setCommitResult(null);
     setProgress({ done: 0, total: 0 });
     setErrorMsg('');
+    setXlsxWorkbook(null);
+    setSelectedXlsxSheet('');
+    setGsUrl('');
+    setGsSheetId('');
+    setGsTitle('');
+    setGsTabs([]);
+    setGsSelectedTab('');
+    setGsLoading(false);
+    setGsAccountEmail(getGoogleSheetsUser()?.email || '');
   }, [open, initialEntity, allowedEntities]);
 
   const schema = IMPORT_SCHEMAS[entityKey] || allowedEntities[0];
@@ -83,6 +113,12 @@ export function BulkImportModal({
     setPreviewData(null);
     setCommitResult(null);
     setErrorMsg('');
+    setXlsxWorkbook(null);
+    setSelectedXlsxSheet('');
+    setGsTabs([]);
+    setGsTitle('');
+    setGsSelectedTab('');
+    setGsSheetId('');
   };
 
   const handleDownloadTemplate = () => {
@@ -91,10 +127,9 @@ export function BulkImportModal({
     showToast(`Downloaded ${schema.shortLabel} CSV template.`);
   };
 
-  const parseAndAdvance = (text, label = '') => {
+  const advanceWithParsedSheet = (result, label = '') => {
     setErrorMsg('');
-    const result = parseDelimitedText(text);
-    if (result.headers.length === 0 || result.rows.length === 0) {
+    if (!result || result.headers.length === 0 || result.rows.length === 0) {
       setErrorMsg('No data rows found. Make sure the first row has column headers and at least one record below it.');
       return;
     }
@@ -105,21 +140,142 @@ export function BulkImportModal({
     setStep('map');
   };
 
+  const parseAndAdvance = (text, label = '') => {
+    advanceWithParsedSheet(parseDelimitedText(text), label);
+  };
+
+  const handleLoadXlsxSheet = async (wb, sheetName, sourceFileName) => {
+    setErrorMsg('');
+    setBusy(true);
+    try {
+      const result = await wb.readSheet(sheetName);
+      advanceWithParsedSheet(result, `${sourceFileName} · ${sheetName}`);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not read that worksheet. Try exporting it as CSV.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
-      setErrorMsg('File is larger than 5 MB. Split it into smaller CSV files and try again.');
+      setErrorMsg('File is larger than 5 MB. Split it into smaller files and try again.');
       return;
     }
+    const lowerName = String(file.name || '').toLowerCase();
+    setErrorMsg('');
+    setXlsxWorkbook(null);
+    setSelectedXlsxSheet('');
     try {
+      if (lowerName.endsWith('.xls')) {
+        setErrorMsg(
+          'Legacy binary .xls files are not supported directly. In Excel, choose File → Save As → Excel Workbook (.xlsx) or CSV.'
+        );
+        return;
+      }
+      if (lowerName.endsWith('.xlsx')) {
+        const buffer = await file.arrayBuffer();
+        const wb = await loadXlsxWorkbook(buffer);
+        if (wb.sheetNames.length === 1) {
+          await handleLoadXlsxSheet(wb, wb.sheetNames[0], file.name);
+        } else {
+          setXlsxWorkbook({ ...wb, fileName: file.name });
+          setSelectedXlsxSheet(wb.sheetNames[0]);
+        }
+        return;
+      }
       const content = await file.text();
       setRawText(content);
       parseAndAdvance(content, file.name);
-    } catch {
-      setErrorMsg('Could not read that file. Please export it as UTF-8 CSV and try again.');
+    } catch (err) {
+      setErrorMsg(
+        err?.message || 'Could not read that file. Please export it as .xlsx or UTF-8 CSV and try again.'
+      );
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const acquireSheetsToken = async (forceRefresh = false) => {
+    if (!forceRefresh) {
+      const existing = getGoogleSheetsAccessToken();
+      if (existing) return existing;
+    }
+    clearGoogleSheetsToken();
+    const { user, accessToken } = await signInForGoogleSheets();
+    setGsAccountEmail(user?.email || '');
+    return accessToken;
+  };
+
+  const handleLoadGoogleSheetTabs = async () => {
+    setErrorMsg('');
+    const id = extractSpreadsheetId(gsUrl);
+    if (!id) {
+      setErrorMsg('Paste a valid Google Sheets URL (docs.google.com/spreadsheets/d/...) or spreadsheet ID.');
+      return;
+    }
+    setGsLoading(true);
+    setGsTabs([]);
+    setGsTitle('');
+    setGsSelectedTab('');
+    try {
+      let token = await acquireSheetsToken(false);
+      let meta;
+      try {
+        meta = await fetchGoogleSheetTabs(id, token);
+      } catch (err) {
+        if (err?.status === 401) {
+          token = await acquireSheetsToken(true);
+          meta = await fetchGoogleSheetTabs(id, token);
+        } else {
+          throw err;
+        }
+      }
+      setGsSheetId(id);
+      setGsTitle(meta.title);
+      setGsTabs(meta.tabs);
+      setGsSelectedTab(meta.tabs[0] || '');
+    } catch (err) {
+      const hint =
+        err?.status === 403
+          ? ' Make sure the signed-in Google account has view access to this sheet.'
+          : err?.status === 401
+            ? ' Google session expired — please click Connect & load tabs again.'
+            : '';
+      setErrorMsg(`${err?.message || 'Could not load Google Sheet tabs.'}${hint}`);
+    } finally {
+      setGsLoading(false);
+    }
+  };
+
+  const handlePullGoogleSheetTab = async () => {
+    if (!gsSheetId || !gsSelectedTab) return;
+    setErrorMsg('');
+    setGsLoading(true);
+    try {
+      let token = await acquireSheetsToken(false);
+      let result;
+      try {
+        result = await fetchGoogleSheetValues(gsSheetId, gsSelectedTab, token);
+      } catch (err) {
+        if (err?.status === 401) {
+          token = await acquireSheetsToken(true);
+          result = await fetchGoogleSheetValues(gsSheetId, gsSelectedTab, token);
+        } else {
+          throw err;
+        }
+      }
+      advanceWithParsedSheet(result, `${gsTitle || 'Google Sheet'} · ${gsSelectedTab}`);
+    } catch (err) {
+      const hint =
+        err?.status === 403
+          ? ' Check that your Google account can view this spreadsheet.'
+          : '';
+      setErrorMsg(`${err?.message || 'Could not pull rows from Google Sheets.'}${hint}`);
+    } finally {
+      setGsLoading(false);
     }
   };
 
@@ -292,7 +448,7 @@ export function BulkImportModal({
         {/* Step indicator */}
         <div className="px-gutter-lg py-gutter-xs bg-light-surface-container-low dark:bg-dark-surface-container-high border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center gap-gutter-md text-body-sm font-mono overflow-x-auto">
           {[
-            { id: 'upload', label: '1. Load CSV / Paste' },
+            { id: 'upload', label: '1. Load File / Sheet' },
             { id: 'map', label: '2. Map Columns' },
             { id: 'preview', label: '3. Dry-Run Preview' },
             { id: 'done', label: '4. Complete' },
@@ -347,25 +503,122 @@ export function BulkImportModal({
                   upload_file
                 </span>
                 <p className="font-body text-title-md text-light-on-surface dark:text-dark-on-surface">
-                  Upload a UTF-8 CSV file
+                  Upload Excel (.xlsx) or CSV
                 </p>
                 <p className="font-body text-body-sm text-light-on-surface-variant">
-                  From Excel or Google Sheets, choose <strong>File → Download → CSV</strong>. Max 5 MB.
+                  Supports multi-sheet Excel workbooks (.xlsx) and UTF-8 CSV/TSV files. Max 5 MB.
                 </p>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".csv,.tsv,text/csv,text/tab-separated-values"
+                  accept=".xlsx,.csv,.tsv,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                   onChange={handleFileChange}
                   className="hidden"
                 />
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => fileInputRef.current?.click()}
-                  className="mt-1 px-gutter-lg py-gutter-xs rounded-full bg-light-primary text-light-on-primary font-body text-label-md cursor-pointer"
+                  className="mt-1 px-gutter-lg py-gutter-xs rounded-full bg-light-primary text-light-on-primary font-body text-label-md cursor-pointer disabled:opacity-50"
                 >
-                  Choose CSV file
+                  Choose Excel or CSV file
                 </button>
+                {xlsxWorkbook && xlsxWorkbook.sheetNames.length > 1 && (
+                  <div className="mt-gutter-sm w-full max-w-md rounded-lg border border-light-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container p-gutter-sm flex flex-col gap-gutter-xs text-left">
+                    <span className="font-body text-label-md text-light-on-surface dark:text-dark-on-surface">
+                      Select worksheet tab from <span className="font-mono">{xlsxWorkbook.fileName}</span>
+                    </span>
+                    <div className="flex flex-wrap items-center gap-gutter-xs">
+                      <select
+                        value={selectedXlsxSheet}
+                        onChange={(e) => setSelectedXlsxSheet(e.target.value)}
+                        className="flex-1 min-w-[160px] rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant px-gutter-sm py-1.5 font-body text-body-sm"
+                      >
+                        {xlsxWorkbook.sheetNames.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={busy || !selectedXlsxSheet}
+                        onClick={() =>
+                          handleLoadXlsxSheet(xlsxWorkbook, selectedXlsxSheet, xlsxWorkbook.fileName)
+                        }
+                        className="px-gutter-md py-1.5 rounded-full bg-light-primary text-light-on-primary font-body text-label-md cursor-pointer disabled:opacity-50"
+                      >
+                        Load selected sheet
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-md flex flex-col gap-gutter-sm">
+                <div className="flex flex-wrap items-center justify-between gap-gutter-xs">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary"
+                      aria-hidden="true"
+                    >
+                      table_view
+                    </span>
+                    <span className="font-body text-label-md text-light-on-surface dark:text-dark-on-surface">
+                      Or pull directly from Google Sheets
+                    </span>
+                  </div>
+                  {gsAccountEmail && (
+                    <span className="font-mono text-[11px] text-light-on-surface-variant">
+                      Connected: {gsAccountEmail}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-gutter-xs">
+                  <input
+                    type="text"
+                    value={gsUrl}
+                    onChange={(e) => setGsUrl(e.target.value)}
+                    placeholder="Paste Google Sheets URL or spreadsheet ID..."
+                    aria-label="Google Sheets URL or spreadsheet ID"
+                    className="flex-1 min-w-[220px] rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-1.5 font-body text-body-sm text-light-on-surface dark:text-dark-on-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
+                  />
+                  <button
+                    type="button"
+                    disabled={gsLoading || !gsUrl.trim()}
+                    onClick={handleLoadGoogleSheetTabs}
+                    className="px-gutter-md py-1.5 rounded-full border border-light-primary text-light-primary dark:border-dark-primary dark:text-dark-primary font-body text-label-md cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {gsLoading && gsTabs.length === 0 ? 'Connecting...' : 'Connect & load tabs'}
+                  </button>
+                </div>
+                {gsTabs.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-gutter-xs pt-1 border-t border-light-outline-variant dark:border-dark-outline-variant">
+                    <span className="font-body text-body-sm text-light-on-surface-variant">
+                      {gsTitle}:
+                    </span>
+                    <select
+                      value={gsSelectedTab}
+                      onChange={(e) => setGsSelectedTab(e.target.value)}
+                      aria-label="Select Google Sheet tab"
+                      className="flex-1 min-w-[160px] rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant px-gutter-sm py-1.5 font-body text-body-sm"
+                    >
+                      {gsTabs.map((tab) => (
+                        <option key={tab} value={tab}>
+                          {tab}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={gsLoading || !gsSelectedTab}
+                      onClick={handlePullGoogleSheetTab}
+                      className="px-gutter-md py-1.5 rounded-full bg-light-primary text-light-on-primary font-body text-label-md cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {gsLoading ? 'Pulling...' : 'Pull tab into importer'}
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-col gap-gutter-xs">
@@ -402,7 +655,7 @@ export function BulkImportModal({
               <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
                 <p className="font-body text-body-sm text-light-on-surface-variant">
                   Loaded <strong>{parsed.rows.length}</strong> row(s) from{' '}
-                  <span className="font-mono">{fileName || 'input'}</span> ({parsed.delimiter === '\t' ? 'Tab-separated' : 'CSV'}). Confirm how columns map to SkoolDesk fields.
+                  <span className="font-mono">{fileName || 'input'}</span> ({parsed.delimiter === '\t' ? 'Tab-separated' : 'Structured sheet'}). Confirm how columns map to SkoolDesk fields.
                 </p>
                 <button
                   type="button"

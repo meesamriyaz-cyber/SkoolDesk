@@ -5034,7 +5034,7 @@ export async function bulkImportEntitiesInDb(schoolId, entity, rows, options = {
   const duplicateMode = options.duplicateMode === 'update' ? 'update' : 'skip';
   const actor = options.actor || {};
 
-  if (!['students', 'users', 'invoices'].includes(safeEntity)) {
+  if (!['students', 'users', 'invoices', 'gradebook', 'timetable'].includes(safeEntity)) {
     return { error: 'Unsupported import entity.', code: 400 };
   }
   const school = await getSchoolRecord(safeSchoolId);
@@ -5696,6 +5696,432 @@ export async function bulkImportEntitiesInDb(schoolId, entity, rows, options = {
       duplicateMode,
       summary: { total: rows.length, toCreate, toUpdate, toSkip, errors, createdCount, updatedCount, skippedCount, failedCount },
       limitInfo: staffCap > 0 ? { label: 'Staff seats', current: activeStaffCount, limit: staffCap } : null,
+      results,
+    };
+  }
+
+  if (safeEntity === 'gradebook') {
+    const isFacultyActor = actor.role === 'faculty';
+    const facultySections = Array.isArray(actor.assignedSections)
+      ? actor.assignedSections.filter((s) => s === '10b' || s === '11a')
+      : [];
+    const existingStudents =
+      dbMode === 'mongodb'
+        ? await StudentModel.find({ schoolId: safeSchoolId }).lean()
+        : localState.students.filter((s) => s.schoolId === safeSchoolId);
+    const existingEntries =
+      dbMode === 'mongodb'
+        ? await GradebookEntryModel.find({ schoolId: safeSchoolId }).lean()
+        : localState.gradebookEntries.filter((g) => g.schoolId === safeSchoolId);
+
+    const studentById = new Map(existingStudents.map((s) => [String(s.id || '').toUpperCase(), s]));
+    const studentByName = new Map(
+      existingStudents.map((s) => [String(s.name || '').trim().toLowerCase(), s])
+    );
+    const entryByKey = new Map(
+      existingEntries.map((e) => [`${e.section}|${String(e.studentId || '').toUpperCase()}`, e])
+    );
+    const batchKeys = new Set();
+
+    const parseScoreVal = (val) => {
+      if (val === undefined || val === null || String(val).trim() === '') return null;
+      const n = Number(String(val).replace(/%/g, '').trim());
+      if (!Number.isFinite(n) || n < 0 || n > 100) return NaN;
+      return Math.round(n);
+    };
+
+    for (let idx = 0; idx < rows.length; idx += 1) {
+      const raw = rows[idx] && typeof rows[idx] === 'object' ? rows[idx] : {};
+      const rowNum = Number(raw._rowNumber) || idx + 2;
+      const rawStudentId = sanitizeAdmissionId(raw.studentId || raw.admissionNo);
+      const rawName = cleanString(raw.name || raw.studentName, 80);
+      const matchedStudent =
+        (rawStudentId && studentById.get(rawStudentId.toUpperCase())) ||
+        (rawName && studentByName.get(rawName.toLowerCase())) ||
+        null;
+
+      const resolvedStudentId = matchedStudent?.id || rawStudentId;
+      const resolvedName = matchedStudent?.name || rawName;
+      if (!resolvedStudentId || !resolvedName) {
+        errors += 1;
+        failedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: rawName || rawStudentId || `Row ${rowNum}`,
+          message: 'Student ID or matching Student Name is required.',
+        });
+        continue;
+      }
+
+      const rawSec = cleanString(raw.section || raw.grade || matchedStudent?.grade || '10b', 30);
+      const section = normalizeSectionFromGrade(rawSec);
+      if (isFacultyActor && !facultySections.includes(section)) {
+        errors += 1;
+        failedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: resolvedName,
+          message: `You are not assigned to section ${section === '11a' ? 'XI-A' : 'X-B'}.`,
+        });
+        continue;
+      }
+
+      const unit4Parsed = parseScoreVal(raw.unit4Lab);
+      const midtermParsed = parseScoreVal(raw.midterm);
+      if (Number.isNaN(unit4Parsed) || Number.isNaN(midtermParsed)) {
+        errors += 1;
+        failedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: resolvedName,
+          message: 'Scores (Unit 4 Lab / Midterm) must be numbers between 0 and 100.',
+        });
+        continue;
+      }
+
+      const compositeKey = `${section}|${resolvedStudentId.toUpperCase()}`;
+      if (batchKeys.has(compositeKey)) {
+        toSkip += 1;
+        skippedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'skip',
+          label: `${resolvedName} (${section === '11a' ? 'XI-A' : 'X-B'})`,
+          message: 'Duplicate student+section row in this batch.',
+        });
+        continue;
+      }
+      batchKeys.add(compositeKey);
+
+      const existing = entryByKey.get(compositeKey);
+      const remark = cleanString(raw.remark, 240);
+      if (existing) {
+        if (duplicateMode === 'skip') {
+          toSkip += 1;
+          skippedCount += 1;
+          results.push({
+            rowNumber: rowNum,
+            action: 'skip',
+            label: `${resolvedName} (${section === '11a' ? 'XI-A' : 'X-B'})`,
+            message: 'Gradebook entry already exists (skipped).',
+          });
+          continue;
+        }
+        const nextUnit4 = unit4Parsed !== null ? unit4Parsed : existing.unit4Lab;
+        const nextMidterm = midtermParsed !== null ? midtermParsed : existing.midterm;
+        const nextAvg = Math.round((nextUnit4 + nextMidterm) / 2);
+        const nextLetter = computeCbseGrade(nextAvg);
+        const nextRemark = remark || existing.remark || 'Steady progress.';
+        toUpdate += 1;
+        if (dryRun) {
+          results.push({
+            rowNumber: rowNum,
+            action: 'update',
+            label: `${resolvedName} (${section === '11a' ? 'XI-A' : 'X-B'})`,
+            message: `Update scores → Lab ${nextUnit4}, Midterm ${nextMidterm} (${nextAvg}% · ${nextLetter}).`,
+          });
+          continue;
+        }
+        try {
+          if (dbMode === 'mongodb') {
+            await GradebookEntryModel.updateOne(
+              { schoolId: safeSchoolId, section, studentId: existing.studentId },
+              {
+                $set: {
+                  name: resolvedName,
+                  unit4Lab: nextUnit4,
+                  midterm: nextMidterm,
+                  termAvg: nextAvg,
+                  letter: nextLetter,
+                  remark: nextRemark,
+                },
+              }
+            );
+          } else {
+            localState.gradebookEntries = localState.gradebookEntries.map((g) =>
+              g.schoolId === safeSchoolId && g.section === section && g.studentId === existing.studentId
+                ? {
+                    ...g,
+                    name: resolvedName,
+                    unit4Lab: nextUnit4,
+                    midterm: nextMidterm,
+                    termAvg: nextAvg,
+                    letter: nextLetter,
+                    remark: nextRemark,
+                  }
+                : g
+            );
+          }
+          existing.unit4Lab = nextUnit4;
+          existing.midterm = nextMidterm;
+          existing.termAvg = nextAvg;
+          existing.letter = nextLetter;
+          existing.remark = nextRemark;
+          updatedCount += 1;
+          results.push({
+            rowNumber: rowNum,
+            action: 'update',
+            label: `${resolvedName} (${section === '11a' ? 'XI-A' : 'X-B'})`,
+            message: `Updated to ${nextAvg}% (${nextLetter}).`,
+          });
+        } catch (err) {
+          failedCount += 1;
+          errors += 1;
+          results.push({
+            rowNumber: rowNum,
+            action: 'error',
+            label: resolvedName,
+            message: err?.message || 'Failed to update gradebook row.',
+          });
+        }
+        continue;
+      }
+
+      const unit4Lab = unit4Parsed !== null ? unit4Parsed : 0;
+      const midterm = midtermParsed !== null ? midtermParsed : 0;
+      const termAvg = Math.round((unit4Lab + midterm) / 2);
+      const letter = computeCbseGrade(termAvg);
+      const code = matchedStudent?.grade
+        ? `${matchedStudent.id} · Class ${matchedStudent.grade}`
+        : `${resolvedStudentId} · Class ${section === '11a' ? 'XI-A' : 'X-B'}`;
+      toCreate += 1;
+      if (dryRun) {
+        results.push({
+          rowNumber: rowNum,
+          action: 'create',
+          label: `${resolvedName} (${section === '11a' ? 'XI-A' : 'X-B'})`,
+          message: `Create entry → Lab ${unit4Lab}, Midterm ${midterm} (${termAvg}% · ${letter}).`,
+        });
+        continue;
+      }
+      const newEntry = {
+        schoolId: safeSchoolId,
+        section,
+        studentId: resolvedStudentId,
+        name: resolvedName,
+        code,
+        unit4Lab,
+        midterm,
+        termAvg,
+        letter,
+        remark: remark || 'Imported via bulk gradebook upload.',
+      };
+      try {
+        if (dbMode === 'mongodb') {
+          await GradebookEntryModel.create(newEntry);
+        } else {
+          localState.gradebookEntries = [...localState.gradebookEntries, newEntry];
+        }
+        entryByKey.set(compositeKey, newEntry);
+        createdCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'create',
+          label: `${resolvedName} (${section === '11a' ? 'XI-A' : 'X-B'})`,
+          message: `Created (${termAvg}% · ${letter}).`,
+        });
+      } catch (err) {
+        failedCount += 1;
+        errors += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: resolvedName,
+          message: err?.message || 'Failed to create gradebook row.',
+        });
+      }
+    }
+
+    if (!dryRun && dbMode !== 'mongodb') persistLocalStore();
+
+    return {
+      entity: safeEntity,
+      dryRun,
+      duplicateMode,
+      summary: { total: rows.length, toCreate, toUpdate, toSkip, errors, createdCount, updatedCount, skippedCount, failedCount },
+      limitInfo: null,
+      results,
+    };
+  }
+
+  if (safeEntity === 'timetable') {
+    const DAY_LOOKUP = {
+      mon: 'Mon', monday: 'Mon',
+      tue: 'Tue', tues: 'Tue', tuesday: 'Tue',
+      wed: 'Wed', wednesday: 'Wed',
+      thu: 'Thu', thur: 'Thu', thurs: 'Thu', thursday: 'Thu',
+      fri: 'Fri', friday: 'Fri',
+    };
+    const BADGE_LOOKUP = {
+      '': '', regular: '', normal: '',
+      sub: 'Sub', substitution: 'Sub',
+      cover: 'Cover',
+      cancelled: 'Cancelled', canceled: 'Cancelled',
+    };
+
+    const nextTable = structuredClone(
+      school.timetable && typeof school.timetable === 'object'
+        ? sanitizeTimetable(school.timetable)
+        : DEFAULT_TIMETABLE
+    );
+    const seenSlots = new Set();
+    let changed = false;
+
+    for (let idx = 0; idx < rows.length; idx += 1) {
+      const raw = rows[idx] && typeof rows[idx] === 'object' ? rows[idx] : {};
+      const rowNum = Number(raw._rowNumber) || idx + 2;
+      const dayKey = cleanString(raw.day, 20).toLowerCase();
+      const day = DAY_LOOKUP[dayKey] || '';
+      const periodName = cleanString(raw.period, 40);
+      const time = cleanString(raw.time, 40);
+      const title = cleanString(raw.title, 80);
+      const detail = cleanString(raw.detail, 120) || 'Room TBD';
+      const badgeKey = cleanString(raw.badge, 24).toLowerCase();
+      const badge = Object.prototype.hasOwnProperty.call(BADGE_LOOKUP, badgeKey)
+        ? BADGE_LOOKUP[badgeKey]
+        : '';
+
+      if (!day || !periodName || !title) {
+        errors += 1;
+        failedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: `${raw.day || '?'} · ${periodName || '?'}`,
+          message: 'Valid Day (Mon–Fri), Period, and Class Title are required.',
+        });
+        continue;
+      }
+
+      const dayPeriods = Array.isArray(nextTable[day]) ? nextTable[day] : (nextTable[day] = []);
+      let targetPeriod = dayPeriods.find(
+        (p) => String(p.period || '').trim().toLowerCase() === periodName.toLowerCase()
+      );
+      const slotKey = `${day}|${periodName.toLowerCase()}|${title.toLowerCase()}`;
+      if (seenSlots.has(slotKey)) {
+        toSkip += 1;
+        skippedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'skip',
+          label: `${day} · ${periodName}`,
+          message: `Duplicate slot "${title}" in this batch.`,
+        });
+        continue;
+      }
+      seenSlots.add(slotKey);
+
+      if (!targetPeriod) {
+        if (dayPeriods.length >= 8) {
+          errors += 1;
+          failedCount += 1;
+          results.push({
+            rowNumber: rowNum,
+            action: 'error',
+            label: `${day} · ${periodName}`,
+            message: `Maximum 8 periods allowed on ${day}.`,
+          });
+          continue;
+        }
+        toCreate += 1;
+        if (!dryRun) {
+          targetPeriod = {
+            period: periodName,
+            time: time || '9:00 – 9:45',
+            isLive: false,
+            classes: [{ title, detail, badge }],
+          };
+          dayPeriods.push(targetPeriod);
+          createdCount += 1;
+          changed = true;
+        }
+        results.push({
+          rowNumber: rowNum,
+          action: 'create',
+          label: `${day} · ${periodName}`,
+          message: `${title} (${detail})${badge ? ` [${badge}]` : ''}`,
+        });
+        continue;
+      }
+
+      const classes = Array.isArray(targetPeriod.classes) ? targetPeriod.classes : [];
+      const existingClsIdx = classes.findIndex(
+        (c) => String(c.title || '').trim().toLowerCase() === title.toLowerCase()
+      );
+      if (existingClsIdx >= 0) {
+        if (duplicateMode === 'skip') {
+          toSkip += 1;
+          skippedCount += 1;
+          results.push({
+            rowNumber: rowNum,
+            action: 'skip',
+            label: `${day} · ${periodName}`,
+            message: `Class "${title}" already exists in ${periodName} (skipped).`,
+          });
+          continue;
+        }
+        toUpdate += 1;
+        if (!dryRun) {
+          if (time) targetPeriod.time = time;
+          classes[existingClsIdx] = { title, detail, badge };
+          targetPeriod.classes = classes;
+          updatedCount += 1;
+          changed = true;
+        }
+        results.push({
+          rowNumber: rowNum,
+          action: 'update',
+          label: `${day} · ${periodName}`,
+          message: `Update "${title}" → ${detail}${badge ? ` [${badge}]` : ''}`,
+        });
+        continue;
+      }
+
+      // Replace placeholder "Free Period" slot automatically
+      const hasOnlyPlaceholder =
+        classes.length === 1 && String(classes[0]?.title || '').toLowerCase() === 'free period';
+      if (classes.length >= 6 && !hasOnlyPlaceholder) {
+        errors += 1;
+        failedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: `${day} · ${periodName}`,
+          message: `Maximum 6 classes allowed in ${day} ${periodName}.`,
+        });
+        continue;
+      }
+
+      toCreate += 1;
+      if (!dryRun) {
+        if (time) targetPeriod.time = time;
+        targetPeriod.classes = hasOnlyPlaceholder
+          ? [{ title, detail, badge }]
+          : [...classes, { title, detail, badge }];
+        createdCount += 1;
+        changed = true;
+      }
+      results.push({
+        rowNumber: rowNum,
+        action: 'create',
+        label: `${day} · ${periodName}`,
+        message: `Add "${title}" (${detail})${badge ? ` [${badge}]` : ''}`,
+      });
+    }
+
+    if (!dryRun && changed) {
+      await updateTimetableInDb(safeSchoolId, nextTable);
+    }
+
+    return {
+      entity: safeEntity,
+      dryRun,
+      duplicateMode,
+      summary: { total: rows.length, toCreate, toUpdate, toSkip, errors, createdCount, updatedCount, skippedCount, failedCount },
+      limitInfo: null,
       results,
     };
   }

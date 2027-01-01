@@ -390,11 +390,60 @@ export const IMPORT_SCHEMAS = {
       ],
     ],
   },
+  gradebook: {
+    key: 'gradebook',
+    group: 'academic',
+    apiBasePath: '/api/import/gradebook',
+    label: 'Gradebook Scores',
+    shortLabel: 'Gradebook',
+    icon: 'grading',
+    description:
+      'Bulk upload Term II Unit 4 Lab and Midterm marks (0–100) plus advisor remarks. Term averages and CBSE letter grades calculate automatically.',
+    allowedRoles: ['school_admin', 'admin', 'faculty'],
+    templateFileName: 'skooldesk-gradebook-template.csv',
+    fields: [
+      { key: 'studentId', label: 'Student / Admission ID', required: false, aliases: ['student id', 'admission no', 'adm no', 'roll no', 'id'] },
+      { key: 'name', label: 'Student Name', required: true, aliases: ['student name', 'name', 'full name', 'scholar name'] },
+      { key: 'section', label: 'Section (X-B / XI-A)', required: false, aliases: ['section', 'class', 'grade', 'class section'] },
+      { key: 'unit4Lab', label: 'Unit 4 Lab (0-100)', required: false, aliases: ['unit 4 lab', 'unit4lab', 'lab', 'lab score', 'practical', 'internal'] },
+      { key: 'midterm', label: 'Midterm (0-100)', required: false, aliases: ['midterm', 'mid term', 'exam', 'theory', 'term exam'] },
+      { key: 'remark', label: 'Advisor Remark', required: false, aliases: ['remark', 'remarks', 'comment', 'teacher remark', 'feedback'] },
+    ],
+    sampleRows: [
+      ['CV-2101', 'Aarav Bhat', 'X-B', '88', '92', 'Strong conceptual grasp in Physics lab.'],
+      ['CV-2102', 'Sana Wani', 'XI-A', '95', '91', 'Consistent excellence across assessments.'],
+    ],
+  },
+  timetable: {
+    key: 'timetable',
+    group: 'academic',
+    apiBasePath: '/api/import/timetable',
+    label: 'Master Timetable',
+    shortLabel: 'Timetable',
+    icon: 'calendar_month',
+    description:
+      'Bulk import weekday periods (Mon–Fri) with times, class/subject titles, room/teacher details, and optional badges (Regular/Sub/Cover/Cancelled).',
+    allowedRoles: ['school_admin', 'admin'],
+    templateFileName: 'skooldesk-timetable-template.csv',
+    fields: [
+      { key: 'day', label: 'Day (Mon–Fri)', required: true, aliases: ['day', 'weekday', 'day of week'] },
+      { key: 'period', label: 'Period', required: true, aliases: ['period', 'slot', 'period name'] },
+      { key: 'time', label: 'Time Range', required: false, aliases: ['time', 'timing', 'time slot', 'schedule time'] },
+      { key: 'title', label: 'Class & Subject', required: true, aliases: ['title', 'subject', 'class', 'class subject', 'course'] },
+      { key: 'detail', label: 'Room · Teacher', required: false, aliases: ['detail', 'room', 'teacher', 'room teacher', 'notes'] },
+      { key: 'badge', label: 'Status Badge', required: false, aliases: ['badge', 'status', 'tag'] },
+    ],
+    sampleRows: [
+      ['Mon', 'Period 1', '8:30 – 9:15', 'X-B Physics', 'Lab 2 · Mr. Bilal', ''],
+      ['Mon', 'Period 2', '9:20 – 10:05', 'XI-A Mathematics', 'Room 208 · Ms. Saima', 'Sub'],
+    ],
+  },
 };
 
 export const CORE_IMPORT_KEYS = ['students', 'users', 'invoices'];
 export const ACCOUNTING_IMPORT_KEYS = ['vendors', 'accounts', 'payroll', 'assets'];
 export const TRANSPORT_IMPORT_KEYS = ['buses'];
+export const ACADEMIC_IMPORT_KEYS = ['gradebook', 'timetable'];
 
 export function normalizeHeaderName(raw) {
   return String(raw || '')

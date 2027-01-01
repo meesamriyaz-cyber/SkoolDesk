@@ -1958,19 +1958,23 @@ const IMPORT_ROLE_ALLOWLIST = {
   students: ['school_admin', 'admin'],
   users: ['school_admin'],
   invoices: ['school_admin', 'admin', 'finance'],
+  gradebook: ['school_admin', 'admin', 'faculty'],
+  timetable: ['school_admin', 'admin'],
 };
 
 const IMPORT_WS_RESOURCE = {
   students: 'students',
   users: 'schoolUsers',
   invoices: 'invoices',
+  gradebook: 'gradebook',
+  timetable: 'timetable',
 };
 
 function authorizeImportRequest(req, res) {
   const entity = cleanString(req.params?.entity, 24).toLowerCase();
   const allowed = IMPORT_ROLE_ALLOWLIST[entity];
   if (!allowed) {
-    res.status(400).json({ error: 'Unsupported import type. Use students, users, or invoices.' });
+    res.status(400).json({ error: 'Unsupported import type.' });
     return null;
   }
   const auth = getEffectiveAuth(req);

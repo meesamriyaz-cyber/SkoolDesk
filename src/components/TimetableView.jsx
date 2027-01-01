@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { TIMETABLE_BY_DAY } from '../data/campusData';
 import { useCampus } from '../context/CampusContext';
 import { formatShortDateLabel, getCurrentTimetableDay } from '../utils/dates';
+import { ACADEMIC_IMPORT_KEYS } from '../utils/importSchemas';
+import { BulkImportModal } from './BulkImportModal';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 const BADGE_OPTIONS = [
@@ -50,6 +52,7 @@ export function TimetableView() {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(null);
   const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const shortDateLabel = formatShortDateLabel().toUpperCase();
 
   const canEdit = role === 'school_admin' || role === 'admin';
@@ -153,16 +156,28 @@ export function TimetableView() {
           </span>
         </div>
         {canEdit && !editing && (
-          <button
-            type="button"
-            onClick={startEditing}
-            className="inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant text-light-on-surface dark:text-dark-on-surface font-body text-label-md cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-              edit_calendar
-            </span>
-            <span>Edit</span>
-          </button>
+          <div className="flex items-center gap-gutter-xs">
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant text-light-on-surface dark:text-dark-on-surface font-body text-label-md cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                upload_file
+              </span>
+              <span>Import</span>
+            </button>
+            <button
+              type="button"
+              onClick={startEditing}
+              className="inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant text-light-on-surface dark:text-dark-on-surface font-body text-label-md cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                edit_calendar
+              </span>
+              <span>Edit</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -323,16 +338,28 @@ export function TimetableView() {
           </div>
 
           {canEdit && !editing && (
-            <button
-              type="button"
-              onClick={startEditing}
-              className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low font-body text-label-md cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                edit_calendar
-              </span>
-              <span>Edit schedule</span>
-            </button>
+            <div className="flex items-center gap-gutter-xs">
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low font-body text-label-md cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  upload_file
+                </span>
+                <span>Import</span>
+              </button>
+              <button
+                type="button"
+                onClick={startEditing}
+                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low font-body text-label-md cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  edit_calendar
+                </span>
+                <span>Edit schedule</span>
+              </button>
+            </div>
           )}
 
           {canEdit && editing && (
@@ -617,6 +644,13 @@ export function TimetableView() {
           </div>
         </div>
       )}
+
+      <BulkImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        initialEntity="timetable"
+        entityKeys={ACADEMIC_IMPORT_KEYS}
+      />
     </main>
   );
 }

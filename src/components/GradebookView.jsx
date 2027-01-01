@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useCampus } from '../context/CampusContext';
 import { downloadSafeCsv } from '../utils/csv';
+import { ACADEMIC_IMPORT_KEYS } from '../utils/importSchemas';
+import { BulkImportModal } from './BulkImportModal';
 
 export function GradebookView() {
   const {
@@ -40,6 +42,7 @@ export function GradebookView() {
 
   const [section, setSection] = useState(initialSection);
   const [remarkDrafts, setRemarkDrafts] = useState({});
+  const [importOpen, setImportOpen] = useState(false);
   const viewerRows = [...(gradebook['10b'] || []), ...(gradebook['11a'] || [])];
   const effectiveSection = allowedSections.some((s) => s.key === section)
     ? section
@@ -130,6 +133,19 @@ export function GradebookView() {
                 expand_more
               </span>
             </div>
+          )}
+
+          {!isViewer && hasAllowedSections && (
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low transition-colors cursor-pointer font-body text-label-md"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                upload_file
+              </span>
+              <span>Import</span>
+            </button>
           )}
 
           <button
@@ -536,6 +552,13 @@ export function GradebookView() {
           </>
         )}
       </section>
+
+      <BulkImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        initialEntity="gradebook"
+        entityKeys={isFaculty ? ['gradebook'] : ACADEMIC_IMPORT_KEYS}
+      />
     </main>
   );
 }
