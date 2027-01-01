@@ -55,6 +55,7 @@ import {
   getOutboundNotificationLogsInDb,
   getPlatformAuthInfo,
   getPlatformOverviewInDb,
+  getRecipientEmailsForAudienceInDb,
   getSchoolAuditLogInDb,
   getSchoolRecord,
   getSchoolsDirectory,
@@ -2380,6 +2381,10 @@ router.post(
     }
 
     const recipientCount = await countRecipientsForAudienceInDb(req.auth.schoolId, audience);
+    const school = channels.includes('email') ? await getSchoolRecord(req.auth.schoolId) : null;
+    const recipientEmails = channels.includes('email')
+      ? await getRecipientEmailsForAudienceInDb(req.auth.schoolId, audience)
+      : [];
 
     if (channels.includes('in_app')) {
       await createNoticeInDb(req.auth.schoolId, {
@@ -2400,17 +2405,20 @@ router.post(
       const outcome = await dispatchChannelWebhook({
         channel,
         schoolId: req.auth.schoolId,
+        schoolName: school?.name || '',
         title,
         body,
         audience,
-        recipientCount,
+        recipientCount: channel === 'email' && recipientEmails.length > 0 ? recipientEmails.length : recipientCount,
+        recipientEmails: channel === 'email' ? recipientEmails : [],
+        replyTo: school?.schoolAdminEmail || school?.principalEmail || '',
       });
       const logged = await logOutboundNotificationInDb(req.auth.schoolId, {
         channel,
         audience,
         title,
         body,
-        recipientCount,
+        recipientCount: channel === 'email' && outcome.deliveredCount != null ? outcome.deliveredCount : recipientCount,
         status: outcome.status,
         providerMessage: outcome.providerMessage,
         createdBy: auth.name || auth.role || 'School Admin',

@@ -6962,6 +6962,36 @@ export async function countRecipientsForAudienceInDb(schoolId, audience = 'all')
   return users.length;
 }
 
+export async function getRecipientEmailsForAudienceInDb(schoolId, audience = 'all') {
+  const safeSchoolId = cleanString(schoolId, 60);
+  const aud = cleanString(audience || 'all', 24).toLowerCase();
+  let users = [];
+  if (dbMode === 'mongodb') {
+    users = await SchoolUserModel.find({ schoolId: safeSchoolId, status: { $ne: 'Disabled' } })
+      .select('role email')
+      .lean();
+  } else {
+    users = (localState.users || []).filter(
+      (u) => u.schoolId === safeSchoolId && u.status !== 'Disabled'
+    );
+  }
+  const filtered =
+    aud === 'parents'
+      ? users.filter((u) => u.role === 'parent')
+      : aud === 'students'
+        ? users.filter((u) => u.role === 'student')
+        : aud === 'staff'
+          ? users.filter((u) => ['school_admin', 'admin', 'faculty', 'finance'].includes(u.role))
+          : users;
+  return Array.from(
+    new Set(
+      filtered
+        .map((u) => String(u.email || '').trim().toLowerCase())
+        .filter((e) => e.includes('@'))
+    )
+  );
+}
+
 export async function logOutboundNotificationInDb(schoolId, entry = {}) {
   const safeSchoolId = cleanString(schoolId, 60);
   const doc = {
