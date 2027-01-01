@@ -121,6 +121,13 @@ async function startServer() {
       }
       return;
     }
+    const statusCode = Number(err?.statusCode);
+    if (statusCode >= 400 && statusCode < 500 && err?.message) {
+      if (!res.headersSent) {
+        return res.status(statusCode).json({ error: err.message });
+      }
+      return;
+    }
     console.error('[CampusCare Server Error]', err);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Internal server error.' });

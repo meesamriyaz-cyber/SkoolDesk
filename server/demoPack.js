@@ -23,6 +23,16 @@ function getDomainSlug(schoolId) {
   return slug || 'trialcampus';
 }
 
+function shortHash(value) {
+  const str = String(value || '');
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36).padStart(4, '0').slice(-4);
+}
+
 /**
  * Generates a realistic, tenant-scoped Kashmir Valley sample dataset for any Trial school.
  * Preserves existing staff accounts and never embeds plaintext/hardcoded passwords.
@@ -31,6 +41,9 @@ export function buildTrialDemoPack(school, existingUsers = []) {
   const schoolId = school.id;
   const code = sanitizeCode(school.code, school.name);
   const codeLower = code.toLowerCase();
+  const hashTag = shortHash(schoolId);
+  const tenantTag = `${codeLower}${hashTag}`;
+  const studentPrefix = `${code}${hashTag.slice(0, 2).toUpperCase()}`;
   const domainSlug = getDomainSlug(schoolId);
   const schoolName = school.name || 'Trial Campus';
   const district = school.district || 'Srinagar';
@@ -38,42 +51,42 @@ export function buildTrialDemoPack(school, existingUsers = []) {
   const isJkbose = board.includes('JKBOSE');
   const subjectPrefix = isJkbose ? 'JKB' : 'CBSE';
 
+  const nonDemoUsers = existingUsers.filter((u) => !String(u.id || '').startsWith('demo-u-'));
   const existingEmails = new Set(
-    existingUsers
-      .filter((u) => !String(u.id || '').startsWith('demo-u-'))
+    nonDemoUsers
       .map((u) => String(u.email || '').trim().toLowerCase())
       .filter(Boolean)
   );
+  const existingIds = new Set(
+    nonDemoUsers.map((u) => String(u.id || '').trim()).filter(Boolean)
+  );
 
-  const staffByRole = (role) =>
-    existingUsers.find(
-      (u) => !String(u.id || '').startsWith('demo-u-') && u.role === role
-    ) || null;
+  const staffByRole = (role) => nonDemoUsers.find((u) => u.role === role) || null;
 
   const schoolAdminUser = staffByRole('school_admin');
   const principalUser = staffByRole('admin');
   const facultyUser = staffByRole('faculty');
   const financeUser = staffByRole('finance');
 
-  const schoolAdminId = schoolAdminUser?.id || `u-${codeLower}-school-admin`;
-  const principalId = principalUser?.id || `u-${codeLower}-principal`;
+  const schoolAdminId = schoolAdminUser?.id || `u-${tenantTag}-school-admin`;
+  const principalId = principalUser?.id || `u-${tenantTag}-principal`;
   const principalName = principalUser?.name || school.principalName || 'Principal Desk';
-  const facultyId = facultyUser?.id || `u-${codeLower}-faculty`;
+  const facultyId = facultyUser?.id || `u-${tenantTag}-faculty`;
   const facultyName = facultyUser?.name || school.facultyName || 'Ms. Mehvish Jan';
-  const financeId = financeUser?.id || `u-${codeLower}-finance`;
+  const financeId = financeUser?.id || `u-${tenantTag}-finance`;
   const financeName = financeUser?.name || school.financeName || 'Accounts Office';
   const schoolAdminName = schoolAdminUser?.name || school.schoolAdminName || 'School Admin Desk';
 
-  const s1Id = `${code}-1042`;
-  const s2Id = `${code}-1189`;
-  const s3Id = `${code}-1190`;
-  const s4Id = `${code}-1204`;
+  const s1Id = `${studentPrefix}-1042`;
+  const s2Id = `${studentPrefix}-1189`;
+  const s3Id = `${studentPrefix}-1190`;
+  const s4Id = `${studentPrefix}-1204`;
 
   const candidateDemoUsers = [
     {
       schoolId,
-      id: `demo-u-${codeLower}-faculty-2`,
-      email: `s.wani@${domainSlug}.edu.in`,
+      id: `demo-u-${tenantTag}-faculty-2`,
+      email: `s.wani.${tenantTag}@${domainSlug}.edu.in`,
       name: 'Mr. Shabir Wani',
       role: 'faculty',
       title: 'Mathematics & Class XI-A Advisor',
@@ -84,8 +97,8 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `demo-u-${codeLower}-s-1042`,
-      email: `ayaan.mir@${domainSlug}.edu.in`,
+      id: `demo-u-${tenantTag}-s-1042`,
+      email: `ayaan.mir.${tenantTag}@${domainSlug}.edu.in`,
       name: 'Ayaan Mir',
       role: 'student',
       title: `Student · Class X-B · ${s1Id}`,
@@ -96,8 +109,8 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `demo-u-${codeLower}-s-1189`,
-      email: `zoya.dar@${domainSlug}.edu.in`,
+      id: `demo-u-${tenantTag}-s-1189`,
+      email: `zoya.dar.${tenantTag}@${domainSlug}.edu.in`,
       name: 'Zoya Dar',
       role: 'student',
       title: `Student · Class XI-A · ${s2Id}`,
@@ -108,8 +121,8 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `demo-u-${codeLower}-s-1190`,
-      email: `rehan.rather@${domainSlug}.edu.in`,
+      id: `demo-u-${tenantTag}-s-1190`,
+      email: `rehan.rather.${tenantTag}@${domainSlug}.edu.in`,
       name: 'Rehan Rather',
       role: 'student',
       title: `Student · Class X-B · ${s3Id}`,
@@ -120,8 +133,8 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `demo-u-${codeLower}-s-1204`,
-      email: `hadiya.lone@${domainSlug}.edu.in`,
+      id: `demo-u-${tenantTag}-s-1204`,
+      email: `hadiya.lone.${tenantTag}@${domainSlug}.edu.in`,
       name: 'Hadiya Lone',
       role: 'student',
       title: `Student · Class X-B · ${s4Id}`,
@@ -132,8 +145,8 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `demo-u-${codeLower}-p-1042`,
-      email: `nusrat.mir.${codeLower}@kashmirmail.in`,
+      id: `demo-u-${tenantTag}-p-1042`,
+      email: `nusrat.mir.${tenantTag}@kashmirmail.in`,
       name: 'Mrs. Nusrat Mir',
       role: 'parent',
       title: 'Parent of Ayaan Mir',
@@ -144,8 +157,8 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `demo-u-${codeLower}-p-1189`,
-      email: `altaf.dar.${codeLower}@kashmirmail.in`,
+      id: `demo-u-${tenantTag}-p-1189`,
+      email: `altaf.dar.${tenantTag}@kashmirmail.in`,
       name: 'Dr. Altaf Hussain Dar',
       role: 'parent',
       title: 'Parent of Zoya Dar',
@@ -156,8 +169,8 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `demo-u-${codeLower}-p-1190`,
-      email: `showkat.rather.${codeLower}@kashmirmail.in`,
+      id: `demo-u-${tenantTag}-p-1190`,
+      email: `showkat.rather.${tenantTag}@kashmirmail.in`,
       name: 'Mr. Showkat Ali Rather',
       role: 'parent',
       title: 'Parent of Rehan Rather',
@@ -168,17 +181,19 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
   ];
 
-  const demoUsers = candidateDemoUsers.filter((u) => !existingEmails.has(u.email));
+  const demoUsers = candidateDemoUsers.filter(
+    (u) => !existingEmails.has(u.email) && !existingIds.has(u.id)
+  );
   const faculty2User =
-    demoUsers.find((u) => u.id === `demo-u-${codeLower}-faculty-2`) || facultyUser;
-  const student1User = demoUsers.find((u) => u.id === `demo-u-${codeLower}-s-1042`) || null;
-  const parent1User = demoUsers.find((u) => u.id === `demo-u-${codeLower}-p-1042`) || null;
-  const parent3User = demoUsers.find((u) => u.id === `demo-u-${codeLower}-p-1190`) || null;
+    demoUsers.find((u) => u.id === `demo-u-${tenantTag}-faculty-2`) || facultyUser;
+  const student1User = demoUsers.find((u) => u.id === `demo-u-${tenantTag}-s-1042`) || null;
+  const parent1User = demoUsers.find((u) => u.id === `demo-u-${tenantTag}-p-1042`) || null;
+  const parent3User = demoUsers.find((u) => u.id === `demo-u-${tenantTag}-p-1190`) || null;
 
   const triageItems = [
     {
       schoolId,
-      id: `tr-${codeLower}-10b`,
+      id: `tr-${tenantTag}-10b`,
       section: `Class X-B · ${facultyName}`,
       teacher: facultyName,
       campusLabel: `Bio Lab 204 · 28/30`,
@@ -187,7 +202,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `tr-${codeLower}-11a`,
+      id: `tr-${tenantTag}-11a`,
       section: `Class XI-A · ${faculty2User?.name || 'Mr. Shabir Wani'}`,
       teacher: faculty2User?.name || 'Mr. Shabir Wani',
       campusLabel: `Room 301 · 26/29`,
@@ -254,7 +269,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
       ],
       examRecords: [
         {
-          id: `ex-${codeLower}-1042-ut1`,
+          id: `ex-${tenantTag}-1042-ut1`,
           term: 'Term I',
           examName: 'Unit Test 1',
           subject: 'Science & Biology',
@@ -265,7 +280,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
           recordedAt: '2026-09-18',
         },
         {
-          id: `ex-${codeLower}-1042-hy`,
+          id: `ex-${tenantTag}-1042-hy`,
           term: 'Term I',
           examName: 'Half-Yearly',
           subject: 'Mathematics Standard',
@@ -330,7 +345,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
       ],
       examRecords: [
         {
-          id: `ex-${codeLower}-1189-ut1`,
+          id: `ex-${tenantTag}-1189-ut1`,
           term: 'Term I',
           examName: 'Unit Test 1',
           subject: 'Mathematics Core',
@@ -430,12 +445,12 @@ export function buildTrialDemoPack(school, existingUsers = []) {
   ];
 
   const rollStudents = [
-    { schoolId, id: `${codeLower}-r1`, initials: 'AM', name: 'Ayaan Mir', code: `${s1Id} · Bus #04 Lal Chowk · 8:14 AM`, gateDetail: '8:14 AM', status: 'present' },
-    { schoolId, id: `${codeLower}-r2`, initials: 'ZD', name: 'Zoya Dar', code: `${s2Id} · Gate B · 8:36 AM`, gateDetail: '8:36 AM', status: 'late' },
-    { schoolId, id: `${codeLower}-r3`, initials: 'RR', name: 'Rehan Rather', code: `${s3Id} · Bus #06 Karan Nagar · 8:16 AM`, gateDetail: '8:16 AM', status: 'present' },
-    { schoolId, id: `${codeLower}-r4`, initials: 'HL', name: 'Hadiya Lone', code: `${s4Id} · Bus #09 Hazratbal · 8:08 AM`, gateDetail: '8:08 AM', status: 'present' },
-    { schoolId, id: `${codeLower}-r5`, initials: 'SW', name: 'Sanaullah Wani', code: `${code}-1211 · Main Gate · 8:12 AM`, gateDetail: '8:12 AM', status: 'present' },
-    { schoolId, id: `${codeLower}-r6`, initials: 'FB', name: 'Fatima Bhat', code: `${code}-1224 · Parent excused`, gateDetail: 'Excused', status: 'absent' },
+    { schoolId, id: `${tenantTag}-r1`, initials: 'AM', name: 'Ayaan Mir', code: `${s1Id} · Bus #04 Lal Chowk · 8:14 AM`, gateDetail: '8:14 AM', status: 'present' },
+    { schoolId, id: `${tenantTag}-r2`, initials: 'ZD', name: 'Zoya Dar', code: `${s2Id} · Gate B · 8:36 AM`, gateDetail: '8:36 AM', status: 'late' },
+    { schoolId, id: `${tenantTag}-r3`, initials: 'RR', name: 'Rehan Rather', code: `${s3Id} · Bus #06 Karan Nagar · 8:16 AM`, gateDetail: '8:16 AM', status: 'present' },
+    { schoolId, id: `${tenantTag}-r4`, initials: 'HL', name: 'Hadiya Lone', code: `${s4Id} · Bus #09 Hazratbal · 8:08 AM`, gateDetail: '8:08 AM', status: 'present' },
+    { schoolId, id: `${tenantTag}-r5`, initials: 'SW', name: 'Sanaullah Wani', code: `${code}-1211 · Main Gate · 8:12 AM`, gateDetail: '8:12 AM', status: 'present' },
+    { schoolId, id: `${tenantTag}-r6`, initials: 'FB', name: 'Fatima Bhat', code: `${code}-1224 · Parent excused`, gateDetail: 'Excused', status: 'absent' },
   ];
 
   const gradebookEntries = [
@@ -449,7 +464,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
   const invoices = [
     {
       schoolId,
-      id: `inv-${codeLower}-2041`,
+      id: `inv-${tenantTag}-2041`,
       studentId: s2Id,
       studentName: 'Zoya Dar',
       invoiceCode: '#INV-2041',
@@ -465,7 +480,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `inv-${codeLower}-1988`,
+      id: `inv-${tenantTag}-1988`,
       studentId: s1Id,
       studentName: 'Ayaan Mir',
       invoiceCode: '#INV-1988',
@@ -482,7 +497,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `inv-${codeLower}-2075`,
+      id: `inv-${tenantTag}-2075`,
       studentId: s3Id,
       studentName: 'Rehan Rather',
       invoiceCode: '#INV-2075',
@@ -498,7 +513,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `inv-${codeLower}-2088`,
+      id: `inv-${tenantTag}-2088`,
       studentId: s1Id,
       studentName: 'Ayaan Mir',
       invoiceCode: '#INV-2088',
@@ -517,7 +532,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
   const assignments = [
     {
       schoolId,
-      id: `asg-${codeLower}-bio-10b`,
+      id: `asg-${tenantTag}-bio-10b`,
       section: '10b',
       subject: `Biology · ${subjectPrefix}-086`,
       title: 'Plant Physiology Stomata Lab Sheet',
@@ -550,7 +565,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `asg-${codeLower}-math-10b`,
+      id: `asg-${tenantTag}-math-10b`,
       section: '10b',
       subject: `Mathematics · ${subjectPrefix}-041`,
       title: 'Quadratic Equations Word Problems',
@@ -564,7 +579,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `asg-${codeLower}-math-11a`,
+      id: `asg-${tenantTag}-math-11a`,
       section: '11a',
       subject: `Mathematics Core · ${subjectPrefix}-041`,
       title: 'Limits & Derivatives Practice Set',
@@ -591,7 +606,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
   const leaveRequests = [
     {
       schoolId,
-      id: `lv-${codeLower}-101`,
+      id: `lv-${tenantTag}-101`,
       type: 'student',
       applicantId: parent1User?.id || principalId,
       applicantName: 'Ayaan Mir',
@@ -607,7 +622,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `lv-${codeLower}-102`,
+      id: `lv-${tenantTag}-102`,
       type: 'staff',
       applicantId: facultyId,
       applicantName: facultyName,
@@ -623,7 +638,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `lv-${codeLower}-103`,
+      id: `lv-${tenantTag}-103`,
       type: 'student',
       applicantId: parent3User?.id || principalId,
       applicantName: 'Rehan Rather',
@@ -642,7 +657,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
   const notices = [
     {
       schoolId,
-      id: `nt-${codeLower}-1`,
+      id: `nt-${tenantTag}-1`,
       title: 'Winter Morning Timings & Heated Assembly',
       body: 'Effective Monday, morning roll call moves to 8:45 AM with buses departing stops 15 minutes later. Students may wear navy thermal jackets and warm footwear.',
       audience: 'all',
@@ -655,7 +670,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `nt-${codeLower}-2`,
+      id: `nt-${tenantTag}-2`,
       title: 'Class X-B Pre-Board Bio Practical Viva',
       body: `Bring completed Plant Physiology lab records signed by ${facultyName} on Saturday at 10:00 AM in Bio Lab 204.`,
       audience: 'students',
@@ -668,7 +683,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `nt-${codeLower}-3`,
+      id: `nt-${tenantTag}-3`,
       title: 'Snowfall Contingency & Bus Alert Protocol',
       body: 'All homeroom teachers should confirm parent contact numbers before Friday dismissal. Route delays are broadcast on the Parent Portal by 7:15 AM.',
       audience: 'staff',
@@ -681,7 +696,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `nt-${codeLower}-4`,
+      id: `nt-${tenantTag}-4`,
       title: 'Term II Fee Challan & PTM Schedule',
       body: 'Parents with pending Term II challans can transfer via UPI and submit the 12-digit UTR number in the portal for receipt generation. PTM runs Dec 20, 10 AM – 1 PM.',
       audience: 'parents',
@@ -697,7 +712,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
   const careItems = [
     {
       schoolId,
-      id: `care-${codeLower}-1`,
+      id: `care-${tenantTag}-1`,
       category: 'Bus',
       title: 'Bus Fleet Route #04 (Lal Chowk) & #06 (Karan Nagar)',
       subtitle: '6/6 winter-ready buses arrived within 2 min window',
@@ -707,7 +722,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `care-${codeLower}-2`,
+      id: `care-${tenantTag}-2`,
       category: 'Note',
       title: `${facultyName} · Bio Lab Note Shared`,
       subtitle: 'Commended Ayaan Mir on plant physiology practical',
@@ -717,7 +732,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     },
     {
       schoolId,
-      id: `care-${codeLower}-3`,
+      id: `care-${tenantTag}-3`,
       category: 'Gate',
       title: 'Digital Gate Release #482-910',
       subtitle: 'Afternoon release pass active for Ayaan Mir until 4:30 PM',
@@ -736,7 +751,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
   const conversations = [
     {
       schoolId,
-      id: `conv-${codeLower}-staff`,
+      id: `conv-${tenantTag}-staff`,
       type: 'group',
       title: 'Leadership & Faculty Coordination',
       participantIds: staffGroupParticipants,
@@ -749,9 +764,9 @@ export function buildTrialDemoPack(school, existingUsers = []) {
   const messages = [
     {
       schoolId,
-      id: `msg-${codeLower}-1`,
-      conversationId: `conv-${codeLower}-staff`,
-      clientMsgId: `seed-${codeLower}-1`,
+      id: `msg-${tenantTag}-1`,
+      conversationId: `conv-${tenantTag}-staff`,
+      clientMsgId: `seed-${tenantTag}-1`,
       senderId: principalId,
       senderName: principalName,
       senderRole: 'admin',
@@ -764,7 +779,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
   if (parent1User) {
     conversations.push({
       schoolId,
-      id: `conv-${codeLower}-parent-faculty`,
+      id: `conv-${tenantTag}-parent-faculty`,
       type: 'direct',
       title: '',
       participantIds: [parent1User.id, facultyId],
@@ -775,9 +790,9 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     messages.push(
       {
         schoolId,
-        id: `msg-${codeLower}-2`,
-        conversationId: `conv-${codeLower}-parent-faculty`,
-        clientMsgId: `seed-${codeLower}-2`,
+        id: `msg-${tenantTag}-2`,
+        conversationId: `conv-${tenantTag}-parent-faculty`,
+        clientMsgId: `seed-${tenantTag}-2`,
         senderId: facultyId,
         senderName: facultyName,
         senderRole: 'faculty',
@@ -787,9 +802,9 @@ export function buildTrialDemoPack(school, existingUsers = []) {
       },
       {
         schoolId,
-        id: `msg-${codeLower}-3`,
-        conversationId: `conv-${codeLower}-parent-faculty`,
-        clientMsgId: `seed-${codeLower}-3`,
+        id: `msg-${tenantTag}-3`,
+        conversationId: `conv-${tenantTag}-parent-faculty`,
+        clientMsgId: `seed-${tenantTag}-3`,
         senderId: parent1User.id,
         senderName: parent1User.name,
         senderRole: 'parent',
@@ -803,7 +818,7 @@ export function buildTrialDemoPack(school, existingUsers = []) {
   if (student1User) {
     conversations.push({
       schoolId,
-      id: `conv-${codeLower}-student-faculty`,
+      id: `conv-${tenantTag}-student-faculty`,
       type: 'direct',
       title: '',
       participantIds: [student1User.id, facultyId],
@@ -813,9 +828,9 @@ export function buildTrialDemoPack(school, existingUsers = []) {
     });
     messages.push({
       schoolId,
-      id: `msg-${codeLower}-4`,
-      conversationId: `conv-${codeLower}-student-faculty`,
-      clientMsgId: `seed-${codeLower}-4`,
+      id: `msg-${tenantTag}-4`,
+      conversationId: `conv-${tenantTag}-student-faculty`,
+      clientMsgId: `seed-${tenantTag}-4`,
       senderId: student1User.id,
       senderName: student1User.name,
       senderRole: 'student',

@@ -1597,39 +1597,74 @@ export async function seedDemoDataForTrialSchoolInDb(schoolId) {
   const pack = buildTrialDemoPack(existingSchool, existingUsers);
 
   if (dbMode === 'mongodb') {
-    await Promise.all([
-      TriageItemModel.deleteMany({ schoolId: safeSchoolId }),
-      StudentModel.deleteMany({ schoolId: safeSchoolId }),
-      RollStudentModel.deleteMany({ schoolId: safeSchoolId }),
-      GradebookEntryModel.deleteMany({ schoolId: safeSchoolId }),
-      FeeInvoiceModel.deleteMany({ schoolId: safeSchoolId }),
-      AssignmentModel.deleteMany({ schoolId: safeSchoolId }),
-      LeaveRequestModel.deleteMany({ schoolId: safeSchoolId }),
-      NoticeModel.deleteMany({ schoolId: safeSchoolId }),
-      CareItemModel.deleteMany({ schoolId: safeSchoolId }),
-      AttendanceLogModel.deleteMany({ schoolId: safeSchoolId }),
-      ConversationModel.deleteMany({ schoolId: safeSchoolId }),
-      MessageModel.deleteMany({ schoolId: safeSchoolId }),
-      SchoolUserModel.deleteMany({ schoolId: safeSchoolId, id: { $regex: /^demo-u-/ } }),
-    ]);
+    const runStep = async (stepName, fn) => {
+      try {
+        return await fn();
+      } catch (err) {
+        console.error(`[seedDemo] ${stepName} failed for ${safeSchoolId}:`, err?.code || '', err?.message || err);
+        if (err && err.code === 11000 && !err.statusCode) {
+          const dupErr = new Error(
+            'Unable to load demo data because an existing record conflicted with a sample ID or email.'
+          );
+          dupErr.statusCode = 409;
+          throw dupErr;
+        }
+        throw err;
+      }
+    };
 
-    await Promise.all([
-      SchoolModel.updateOne({ id: safeSchoolId }, { $set: pack.schoolPatch }),
-      pack.demoUsers.length ? SchoolUserModel.insertMany(pack.demoUsers) : Promise.resolve(),
-      pack.triageItems.length ? TriageItemModel.insertMany(pack.triageItems) : Promise.resolve(),
-      pack.students.length ? StudentModel.insertMany(pack.students) : Promise.resolve(),
-      pack.rollStudents.length ? RollStudentModel.insertMany(pack.rollStudents) : Promise.resolve(),
-      pack.gradebookEntries.length
-        ? GradebookEntryModel.insertMany(pack.gradebookEntries)
-        : Promise.resolve(),
-      pack.invoices.length ? FeeInvoiceModel.insertMany(pack.invoices) : Promise.resolve(),
-      pack.assignments.length ? AssignmentModel.insertMany(pack.assignments) : Promise.resolve(),
-      pack.leaveRequests.length ? LeaveRequestModel.insertMany(pack.leaveRequests) : Promise.resolve(),
-      pack.notices.length ? NoticeModel.insertMany(pack.notices) : Promise.resolve(),
-      pack.careItems.length ? CareItemModel.insertMany(pack.careItems) : Promise.resolve(),
-      pack.conversations.length ? ConversationModel.insertMany(pack.conversations) : Promise.resolve(),
-      pack.messages.length ? MessageModel.insertMany(pack.messages) : Promise.resolve(),
-    ]);
+    await runStep('clearWorkspace', () =>
+      Promise.all([
+        TriageItemModel.deleteMany({ schoolId: safeSchoolId }),
+        StudentModel.deleteMany({ schoolId: safeSchoolId }),
+        RollStudentModel.deleteMany({ schoolId: safeSchoolId }),
+        GradebookEntryModel.deleteMany({ schoolId: safeSchoolId }),
+        FeeInvoiceModel.deleteMany({ schoolId: safeSchoolId }),
+        AssignmentModel.deleteMany({ schoolId: safeSchoolId }),
+        LeaveRequestModel.deleteMany({ schoolId: safeSchoolId }),
+        NoticeModel.deleteMany({ schoolId: safeSchoolId }),
+        CareItemModel.deleteMany({ schoolId: safeSchoolId }),
+        AttendanceLogModel.deleteMany({ schoolId: safeSchoolId }),
+        ConversationModel.deleteMany({ schoolId: safeSchoolId }),
+        MessageModel.deleteMany({ schoolId: safeSchoolId }),
+        SchoolUserModel.deleteMany({ schoolId: safeSchoolId, id: { $regex: /^demo-u-/ } }),
+      ])
+    );
+
+    await runStep('updateSchoolPatch', () =>
+      SchoolModel.updateOne({ id: safeSchoolId }, { $set: pack.schoolPatch })
+    );
+    if (pack.demoUsers.length) {
+      await runStep('insertDemoUsers', () =>
+        SchoolUserModel.bulkWrite(
+          pack.demoUsers.map((u) => ({
+            updateOne: {
+              filter: { schoolId: safeSchoolId, id: u.id },
+              update: { $setOnInsert: u },
+              upsert: true,
+            },
+          }))
+        )
+      );
+    }
+    const insertSteps = [
+      ['insertTriageItems', pack.triageItems, TriageItemModel],
+      ['insertStudents', pack.students, StudentModel],
+      ['insertRollStudents', pack.rollStudents, RollStudentModel],
+      ['insertGradebookEntries', pack.gradebookEntries, GradebookEntryModel],
+      ['insertInvoices', pack.invoices, FeeInvoiceModel],
+      ['insertAssignments', pack.assignments, AssignmentModel],
+      ['insertLeaveRequests', pack.leaveRequests, LeaveRequestModel],
+      ['insertNotices', pack.notices, NoticeModel],
+      ['insertCareItems', pack.careItems, CareItemModel],
+      ['insertConversations', pack.conversations, ConversationModel],
+      ['insertMessages', pack.messages, MessageModel],
+    ];
+    for (const [stepName, docs, Model] of insertSteps) {
+      if (docs.length) {
+        await runStep(stepName, () => Model.insertMany(docs));
+      }
+    }
   } else {
     localState.triageItems = (localState.triageItems || []).filter((t) => t.schoolId !== safeSchoolId);
     localState.students = (localState.students || []).filter((s) => s.schoolId !== safeSchoolId);
