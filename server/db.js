@@ -2414,8 +2414,17 @@ export async function createStudentInDb(schoolId, input) {
     parts.length >= 2
       ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
       : name.slice(0, 2).toUpperCase();
-  const idNum = Math.floor(1200 + Math.random() * 800);
-  const id = `${school.code || 'SC'}-${idNum}`;
+  const preferredId = cleanString(input.admissionNo || input.id || '', 32).replace(/[^a-zA-Z0-9_-]/g, '');
+  let id = '';
+  if (preferredId) {
+    id = preferredId;
+  } else {
+    const existingIds =
+      dbMode === 'mongodb'
+        ? (await StudentModel.find({ schoolId: safeSchoolId }, { id: 1 }).lean()).map((d) => d.id)
+        : localState.students.filter((s) => s.schoolId === safeSchoolId).map((s) => s.id);
+    id = allocateNextSequentialId(school.code || 'SC', existingIds, 1201);
+  }
   const targetSection = normalizeSectionFromGrade(grade);
   const busRoute = cleanString(input.busRoute, 60) || 'Parent Pickup';
   const todayLabel = getServerWeekdayDateLabel();
@@ -4950,4 +4959,1001 @@ export async function markConversationReadInDb(schoolId, conversationId, userId)
   if (changed) persistLocalStore();
   return { conversation: conv, ok: true };
 }
+
+/* ===========================
+ * Bulk Onboarding Import Engine (Phase 1)
+ * =========================== */
+
+function sanitizeAdmissionId(raw) {
+  return cleanString(String(raw ?? ''), 32)
+    .toUpperCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^A-Z0-9_-]/g, '');
+}
+
+function allocateNextSequentialId(prefix, existingIds, startAt = 1201) {
+  const safePrefix = String(prefix || 'SC').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'SC';
+  const used = new Set(Array.from(existingIds || []).map((v) => String(v || '').toUpperCase()));
+  let maxNum = startAt - 1;
+  const rx = new RegExp(`^${safePrefix}-(\\d+)$`);
+  for (const existing of used) {
+    const match = rx.exec(existing);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  let candidateNum = maxNum + 1;
+  while (used.has(`${safePrefix}-${candidateNum}`)) {
+    candidateNum += 1;
+  }
+  return `${safePrefix}-${candidateNum}`;
+}
+
+function allocateNextInvoiceSeq(existingCodes, startAt = 2101) {
+  let maxNum = startAt - 1;
+  for (const raw of existingCodes || []) {
+    const match = /INV-(\d+)/i.exec(String(raw || ''));
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  return maxNum + 1;
+}
+
+function parseListField(val) {
+  if (Array.isArray(val)) {
+    return val.map((item) => cleanString(String(item || ''), 40)).filter(Boolean);
+  }
+  return String(val ?? '')
+    .split(/[,;|]/)
+    .map((item) => cleanString(item.trim(), 40))
+    .filter(Boolean);
+}
+
+function computeInitialsFromName(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  return (String(name || 'ST').slice(0, 2) || 'ST').toUpperCase();
+}
+
+function parsePositiveNumber(raw) {
+  const cleaned = String(raw ?? '')
+    .replace(/[₹,\s]/g, '')
+    .trim();
+  if (!cleaned) return NaN;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : NaN;
+}
+
+export async function bulkImportEntitiesInDb(schoolId, entity, rows, options = {}) {
+  const safeSchoolId = cleanString(schoolId, 60);
+  const safeEntity = cleanString(entity, 24).toLowerCase();
+  const dryRun = options.dryRun !== false;
+  const duplicateMode = options.duplicateMode === 'update' ? 'update' : 'skip';
+  const actor = options.actor || {};
+
+  if (!['students', 'users', 'invoices'].includes(safeEntity)) {
+    return { error: 'Unsupported import entity.', code: 400 };
+  }
+  const school = await getSchoolRecord(safeSchoolId);
+  if (!school) {
+    return { error: 'School not found.', code: 404 };
+  }
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return { error: 'No rows provided for import.', code: 400 };
+  }
+  if (rows.length > 250) {
+    return { error: 'Batch size exceeds 250 rows. Upload in smaller chunks.', code: 400 };
+  }
+
+  const billing = sanitizeBilling(school.billing, {});
+  const results = [];
+  let toCreate = 0;
+  let toUpdate = 0;
+  let toSkip = 0;
+  let errors = 0;
+  let createdCount = 0;
+  let updatedCount = 0;
+  let skippedCount = 0;
+  let failedCount = 0;
+
+  if (safeEntity === 'students') {
+    const existingStudents =
+      dbMode === 'mongodb'
+        ? await StudentModel.find({ schoolId: safeSchoolId }).lean()
+        : localState.students.filter((s) => s.schoolId === safeSchoolId);
+    const existingUsers =
+      dbMode === 'mongodb'
+        ? await SchoolUserModel.find({ schoolId: safeSchoolId }).lean()
+        : localState.users.filter((u) => u.schoolId === safeSchoolId);
+    const existingInvoices =
+      dbMode === 'mongodb'
+        ? await FeeInvoiceModel.find({ schoolId: safeSchoolId }, { id: 1, invoiceCode: 1 }).lean()
+        : localState.invoices.filter((i) => i.schoolId === safeSchoolId);
+
+    const byId = new Map(existingStudents.map((s) => [String(s.id).toUpperCase(), s]));
+    const byNameGrade = new Map(
+      existingStudents.map((s) => [
+        `${String(s.name || '').trim().toLowerCase()}|${String(s.grade || '').trim().toLowerCase()}`,
+        s,
+      ])
+    );
+    const usedIds = new Set(existingStudents.map((s) => String(s.id || '').toUpperCase()));
+    const userByEmail = new Map(
+      existingUsers.map((u) => [String(u.email || '').trim().toLowerCase(), u])
+    );
+    let nextInvSeq = allocateNextInvoiceSeq(existingInvoices.map((i) => i.invoiceCode));
+
+    const batchSeenKeys = new Set();
+    let totalCount = (school.baselineStudentCount || 0) + existingStudents.length;
+    const seatCap = billing.enforceSeatLimit && billing.seatLimit > 0 ? billing.seatLimit : 0;
+    const todayLabel = getServerWeekdayDateLabel();
+    const nowTime = getServerTimeLabel();
+
+    for (let idx = 0; idx < rows.length; idx += 1) {
+      const raw = rows[idx] && typeof rows[idx] === 'object' ? rows[idx] : {};
+      const rowNum = Number(raw._rowNumber) || idx + 2;
+      const name = cleanString(raw.name, 80);
+      const guardianName = cleanString(raw.guardianName, 80);
+      const grade = cleanString(raw.grade, 24) || 'X-B';
+      const guardianPhone = cleanString(raw.guardianPhone, 30) || '+91 94190 00000';
+      const preferredId = sanitizeAdmissionId(raw.admissionNo || raw.studentId || raw.id);
+      const studentEmail = cleanString(raw.studentEmail, 120).toLowerCase();
+      const parentEmail = cleanString(raw.parentEmail, 120).toLowerCase();
+      const busRoute = cleanString(raw.busRoute, 60) || 'Parent Pickup';
+      const allergies = cleanString(raw.allergies, 120) || 'None reported';
+      const careNote = cleanString(raw.careNote, 160) || 'Imported admission · Cleared';
+      const openingFeeHead = cleanString(raw.openingFeeHead, 80) || 'Opening Admission & Tuition Fee';
+      const openingFeeRaw = raw.openingFeeAmount !== undefined && String(raw.openingFeeAmount).trim() !== ''
+        ? parsePositiveNumber(raw.openingFeeAmount)
+        : 0;
+
+      if (!name || !guardianName) {
+        errors += 1;
+        failedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: name || '(Blank name)',
+          message: 'Student name and guardian name are required.',
+        });
+        continue;
+      }
+      if (studentEmail && !studentEmail.includes('@')) {
+        errors += 1;
+        failedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: name,
+          message: `Invalid student email "${studentEmail}".`,
+        });
+        continue;
+      }
+      if (parentEmail && !parentEmail.includes('@')) {
+        errors += 1;
+        failedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: name,
+          message: `Invalid parent email "${parentEmail}".`,
+        });
+        continue;
+      }
+      if (Number.isNaN(openingFeeRaw) || openingFeeRaw < 0) {
+        errors += 1;
+        failedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: name,
+          message: 'Opening fee amount must be a valid non-negative number.',
+        });
+        continue;
+      }
+
+      const nameGradeKey = `${name.toLowerCase()}|${grade.toLowerCase()}`;
+      const existing =
+        (preferredId && byId.get(preferredId)) || byNameGrade.get(nameGradeKey) || null;
+      const batchKey = preferredId || nameGradeKey;
+
+      if (batchSeenKeys.has(batchKey)) {
+        toSkip += 1;
+        skippedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'skip',
+          label: name,
+          message: 'Duplicate row inside this upload batch.',
+        });
+        continue;
+      }
+      batchSeenKeys.add(batchKey);
+
+      if (existing) {
+        if (duplicateMode === 'skip') {
+          toSkip += 1;
+          skippedCount += 1;
+          results.push({
+            rowNumber: rowNum,
+            action: 'skip',
+            label: `${name} (${existing.id})`,
+            message: 'Already exists — skipped.',
+          });
+          continue;
+        }
+        toUpdate += 1;
+        if (dryRun) {
+          results.push({
+            rowNumber: rowNum,
+            action: 'update',
+            label: `${name} (${existing.id})`,
+            message: `Will update student record (${grade}).`,
+          });
+          continue;
+        }
+        try {
+          const targetSection = normalizeSectionFromGrade(grade);
+          const initials = computeInitialsFromName(name);
+          const updates = {
+            name,
+            initials,
+            grade,
+            busRoute,
+            allergies,
+            careNote,
+            guardianSummary: `${guardianName} · ${guardianPhone}`,
+            afternoonBus: busRoute === 'Parent Pickup' ? 'Parent Pickup · Gate 1' : `${busRoute} · Afternoon`,
+            guardians: [{ name: guardianName, relation: 'Primary Guardian', phone: guardianPhone }],
+          };
+          if (dbMode === 'mongodb') {
+            await Promise.all([
+              StudentModel.updateOne({ schoolId: safeSchoolId, id: existing.id }, { $set: updates }),
+              RollStudentModel.updateOne(
+                { schoolId: safeSchoolId, studentId: existing.id },
+                { $set: { name, initials, section: targetSection, code: `${existing.id} · Class ${grade}` } }
+              ),
+              GradebookEntryModel.updateOne(
+                { schoolId: safeSchoolId, studentId: existing.id },
+                { $set: { name, section: targetSection } }
+              ),
+            ]);
+          } else {
+            localState.students = localState.students.map((s) =>
+              s.schoolId === safeSchoolId && s.id === existing.id ? { ...s, ...updates } : s
+            );
+            localState.rollStudents = localState.rollStudents.map((r) =>
+              r.schoolId === safeSchoolId && r.studentId === existing.id
+                ? { ...r, name, initials, section: targetSection, code: `${existing.id} · Class ${grade}` }
+                : r
+            );
+            localState.gradebookEntries = localState.gradebookEntries.map((g) =>
+              g.schoolId === safeSchoolId && g.studentId === existing.id
+                ? { ...g, name, section: targetSection }
+                : g
+            );
+          }
+          updatedCount += 1;
+          results.push({
+            rowNumber: rowNum,
+            action: 'update',
+            label: `${name} (${existing.id})`,
+            message: 'Updated successfully.',
+          });
+        } catch (err) {
+          failedCount += 1;
+          errors += 1;
+          results.push({
+            rowNumber: rowNum,
+            action: 'error',
+            label: name,
+            message: err?.message || 'Failed to update student.',
+          });
+        }
+        continue;
+      }
+
+      if (seatCap > 0 && totalCount >= seatCap) {
+        errors += 1;
+        failedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: name,
+          message: `Student seat limit reached (${totalCount}/${seatCap}).`,
+        });
+        continue;
+      }
+
+      const assignedId = preferredId || allocateNextSequentialId(school.code || 'SC', usedIds, 1201);
+      usedIds.add(assignedId.toUpperCase());
+      totalCount += 1;
+      toCreate += 1;
+
+      if (dryRun) {
+        results.push({
+          rowNumber: rowNum,
+          action: 'create',
+          label: `${name} (${assignedId})`,
+          message:
+            openingFeeRaw > 0
+              ? `Will enroll in ${grade} + opening fee ₹${Math.round(openingFeeRaw).toLocaleString('en-IN')}.`
+              : `Will enroll in ${grade}.`,
+        });
+        continue;
+      }
+
+      try {
+        const targetSection = normalizeSectionFromGrade(grade);
+        const initials = computeInitialsFromName(name);
+        const hasOpeningFee = openingFeeRaw > 0;
+        const newStudent = {
+          schoolId: safeSchoolId,
+          id: assignedId,
+          initials,
+          name,
+          grade,
+          campusName: school.name,
+          advisor: school.facultyName || 'Class Teacher',
+          statusToday: 'Present',
+          statusBadgeText: 'Present',
+          termAttendance: '100%',
+          gpa: '—',
+          busRoute,
+          feeStatus: hasOpeningFee ? 'Due' : 'Paid',
+          guardianSummary: `${guardianName} · ${guardianPhone}`,
+          careNote,
+          clinicStatus: 'Cleared',
+          allergies,
+          afternoonBus: busRoute === 'Parent Pickup' ? 'Parent Pickup · Gate 1' : `${busRoute} · Afternoon`,
+          guardians: [{ name: guardianName, relation: 'Primary Guardian', phone: guardianPhone }],
+          courses: [
+            {
+              course: 'Advisory Homeroom · ADV-100',
+              code: 'ADV-100',
+              teacher: school.facultyName || 'Class Teacher',
+              room: 'Room 101',
+              period: 'Period 1',
+              score: 0,
+              letter: '—',
+              remark: 'Pending first assessment',
+            },
+          ],
+          attendanceHistory: [
+            {
+              date: `${todayLabel} · Main Gate`,
+              gate: 'Main',
+              detail: `Enrolled via bulk import at ${nowTime}`,
+              status: 'Present',
+            },
+          ],
+          advisorNotes: [],
+          excursionFeePaid: false,
+          excursionFeePaidAt: '',
+          excursionSlipSigned: false,
+          excursionSlipSignedAt: '',
+        };
+
+        const newRollEntry = {
+          schoolId: safeSchoolId,
+          id: `roll-${assignedId.toLowerCase()}`,
+          studentId: assignedId,
+          section: targetSection,
+          initials,
+          name,
+          code: `${assignedId} · Class ${grade}`,
+          gateDetail: `Imported ${nowTime}`,
+          status: 'present',
+        };
+
+        const newGradeEntry = {
+          schoolId: safeSchoolId,
+          section: targetSection,
+          studentId: assignedId,
+          name,
+          code: assignedId,
+          unit4Lab: 0,
+          midterm: 0,
+          termAvg: 0,
+          letter: '—',
+          remark: 'Pending first assessment',
+        };
+
+        if (dbMode === 'mongodb') {
+          await Promise.all([
+            StudentModel.create(newStudent),
+            RollStudentModel.updateOne(
+              { schoolId: safeSchoolId, id: newRollEntry.id },
+              { $setOnInsert: newRollEntry },
+              { upsert: true }
+            ),
+            GradebookEntryModel.updateOne(
+              { schoolId: safeSchoolId, section: targetSection, studentId: assignedId },
+              { $setOnInsert: newGradeEntry },
+              { upsert: true }
+            ),
+          ]);
+        } else {
+          localState.students = [newStudent, ...localState.students];
+          if (!localState.rollStudents.some((r) => r.schoolId === safeSchoolId && r.id === newRollEntry.id)) {
+            localState.rollStudents = [...localState.rollStudents, newRollEntry];
+          }
+          if (
+            !localState.gradebookEntries.some(
+              (g) => g.schoolId === safeSchoolId && g.section === targetSection && g.studentId === assignedId
+            )
+          ) {
+            localState.gradebookEntries = [...localState.gradebookEntries, newGradeEntry];
+          }
+        }
+
+        if (studentEmail && !userByEmail.has(studentEmail)) {
+          const createdUser = await createSchoolUserInDb(safeSchoolId, {
+            email: studentEmail,
+            name,
+            role: 'student',
+            title: `Student · Class ${grade} · ${assignedId}`,
+            linkedStudentIds: [assignedId],
+          });
+          if (createdUser?.user) userByEmail.set(studentEmail, createdUser.user);
+        }
+
+        if (parentEmail) {
+          const existingParent = userByEmail.get(parentEmail);
+          if (existingParent && existingParent.role === 'parent') {
+            const merged = Array.from(new Set([...(existingParent.linkedStudentIds || []), assignedId]));
+            existingParent.linkedStudentIds = merged;
+            if (dbMode === 'mongodb') {
+              await SchoolUserModel.updateOne(
+                { schoolId: safeSchoolId, email: parentEmail },
+                { $set: { linkedStudentIds: merged } }
+              );
+            } else {
+              localState.users = localState.users.map((u) =>
+                u.schoolId === safeSchoolId && u.email === parentEmail
+                  ? { ...u, linkedStudentIds: merged }
+                  : u
+              );
+            }
+          } else if (!existingParent) {
+            const createdParent = await createSchoolUserInDb(safeSchoolId, {
+              email: parentEmail,
+              name: guardianName,
+              role: 'parent',
+              title: `Parent · ${name} (${assignedId})`,
+              linkedStudentIds: [assignedId],
+            });
+            if (createdParent?.user) userByEmail.set(parentEmail, createdParent.user);
+          }
+        }
+
+        if (hasOpeningFee) {
+          const invNum = nextInvSeq;
+          nextInvSeq += 1;
+          const newInv = {
+            schoolId: safeSchoolId,
+            id: `inv-${String(school.code || 'SC').toLowerCase()}-${invNum}-${idx}`,
+            studentId: assignedId,
+            studentName: name,
+            invoiceCode: `#INV-${invNum}`,
+            campusName: school.name,
+            feeHead: openingFeeHead,
+            dueDate: getFutureFullDateLabel(10),
+            amount: Math.round(openingFeeRaw),
+            status: 'Due',
+            paymentMode: '',
+            paymentRef: '',
+            receiptNo: '',
+            reminded: false,
+            hsnSac: '9992',
+            gstRate: 0,
+            taxExempt: true,
+            auditTrail: [
+              {
+                action: 'CHALLAN_CREATED',
+                actorId: cleanString(actor.userId || '', 60),
+                actorName: cleanString(actor.name || 'Bulk Import', 80),
+                actorRole: cleanString(actor.role || 'admin', 30),
+                statusFrom: '',
+                statusTo: 'Due',
+                note: 'Opening fee balance created during bulk student import',
+                at: new Date().toISOString(),
+              },
+            ],
+          };
+          if (dbMode === 'mongodb') {
+            await FeeInvoiceModel.create(newInv);
+          } else {
+            localState.invoices = [newInv, ...localState.invoices];
+          }
+        }
+
+        byId.set(assignedId.toUpperCase(), newStudent);
+        byNameGrade.set(nameGradeKey, newStudent);
+        createdCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'create',
+          label: `${name} (${assignedId})`,
+          message: hasOpeningFee ? 'Enrolled with opening fee challan.' : 'Enrolled successfully.',
+        });
+      } catch (err) {
+        failedCount += 1;
+        errors += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: name,
+          message: err?.message || 'Failed to enroll student.',
+        });
+      }
+    }
+
+    if (!dryRun && dbMode !== 'mongodb') persistLocalStore();
+
+    return {
+      entity: safeEntity,
+      dryRun,
+      duplicateMode,
+      summary: { total: rows.length, toCreate, toUpdate, toSkip, errors, createdCount, updatedCount, skippedCount, failedCount },
+      limitInfo: seatCap > 0 ? { label: 'Student seats', current: totalCount, limit: seatCap } : null,
+      results,
+    };
+  }
+
+  if (safeEntity === 'users') {
+    const allowedRoles = ['school_admin', 'admin', 'faculty', 'finance', 'student', 'parent'];
+    const staffRoles = ['school_admin', 'admin', 'faculty', 'finance'];
+    const existingUsers =
+      dbMode === 'mongodb'
+        ? await SchoolUserModel.find({ schoolId: safeSchoolId }).lean()
+        : localState.users.filter((u) => u.schoolId === safeSchoolId);
+    const byEmail = new Map(existingUsers.map((u) => [String(u.email || '').trim().toLowerCase(), u]));
+    const staffCap = billing.enforceSeatLimit && billing.staffSeatLimit > 0 ? billing.staffSeatLimit : 0;
+    let activeStaffCount = existingUsers.filter(
+      (u) => staffRoles.includes(u.role) && u.status !== 'Disabled'
+    ).length;
+    const batchEmails = new Set();
+
+    for (let idx = 0; idx < rows.length; idx += 1) {
+      const raw = rows[idx] && typeof rows[idx] === 'object' ? rows[idx] : {};
+      const rowNum = Number(raw._rowNumber) || idx + 2;
+      const name = cleanString(raw.name, 90);
+      const email = cleanString(raw.email, 120).toLowerCase();
+      const rawRole = cleanString(raw.role, 32).toLowerCase().replace(/\s+/g, '_');
+      const roleAliases = {
+        teacher: 'faculty',
+        staff: 'faculty',
+        accountant: 'finance',
+        accounts: 'finance',
+        principal: 'admin',
+        schooladmin: 'school_admin',
+      };
+      const role = roleAliases[rawRole] || rawRole;
+      const title = cleanString(raw.title, 100);
+      const status = String(raw.status || 'Active').trim().toLowerCase() === 'disabled' ? 'Disabled' : 'Active';
+      const assignedSections = parseListField(raw.assignedSections)
+        .map((s) => s.toLowerCase())
+        .filter((s) => s === '10b' || s === '11a');
+      const linkedStudentIds = parseListField(raw.linkedStudentIds).map((s) => s.toUpperCase());
+
+      if (!name || !email || !email.includes('@')) {
+        errors += 1;
+        failedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: name || email || '(Blank row)',
+          message: 'Valid name and email are required.',
+        });
+        continue;
+      }
+      if (!allowedRoles.includes(role)) {
+        errors += 1;
+        failedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: `${name} <${email}>`,
+          message: `Invalid role "${raw.role}". Allowed: ${allowedRoles.join(', ')}.`,
+        });
+        continue;
+      }
+      if (batchEmails.has(email)) {
+        toSkip += 1;
+        skippedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'skip',
+          label: email,
+          message: 'Duplicate email inside this upload batch.',
+        });
+        continue;
+      }
+      batchEmails.add(email);
+
+      const existing = byEmail.get(email);
+      if (existing) {
+        if (duplicateMode === 'skip') {
+          toSkip += 1;
+          skippedCount += 1;
+          results.push({
+            rowNumber: rowNum,
+            action: 'skip',
+            label: `${name} <${email}>`,
+            message: 'Account already exists — skipped.',
+          });
+          continue;
+        }
+        toUpdate += 1;
+        if (dryRun) {
+          results.push({
+            rowNumber: rowNum,
+            action: 'update',
+            label: `${name} <${email}>`,
+            message: `Will update account (${role}, ${status}).`,
+          });
+          continue;
+        }
+        try {
+          await updateSchoolUserInDb(safeSchoolId, existing.id, {
+            name,
+            role,
+            title: title || existing.title,
+            status,
+            assignedSections: assignedSections.length > 0 ? assignedSections : existing.assignedSections,
+            linkedStudentIds: linkedStudentIds.length > 0 ? linkedStudentIds : existing.linkedStudentIds,
+          });
+          updatedCount += 1;
+          results.push({
+            rowNumber: rowNum,
+            action: 'update',
+            label: `${name} <${email}>`,
+            message: 'Updated successfully.',
+          });
+        } catch (err) {
+          failedCount += 1;
+          errors += 1;
+          results.push({
+            rowNumber: rowNum,
+            action: 'error',
+            label: email,
+            message: err?.message || 'Failed to update account.',
+          });
+        }
+        continue;
+      }
+
+      if (staffCap > 0 && staffRoles.includes(role) && status !== 'Disabled' && activeStaffCount >= staffCap) {
+        errors += 1;
+        failedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: `${name} <${email}>`,
+          message: `Staff seat limit reached (${activeStaffCount}/${staffCap}).`,
+        });
+        continue;
+      }
+      if (staffRoles.includes(role) && status !== 'Disabled') {
+        activeStaffCount += 1;
+      }
+      toCreate += 1;
+
+      if (dryRun) {
+        results.push({
+          rowNumber: rowNum,
+          action: 'create',
+          label: `${name} <${email}>`,
+          message: `Will create ${role.replace('_', ' ')} account (first-time password setup).`,
+        });
+        continue;
+      }
+
+      try {
+        const created = await createSchoolUserInDb(
+          safeSchoolId,
+          { name, email, role, title, assignedSections, linkedStudentIds, status },
+          ''
+        );
+        if (created?.error) {
+          failedCount += 1;
+          errors += 1;
+          results.push({
+            rowNumber: rowNum,
+            action: 'error',
+            label: email,
+            message: created.error,
+          });
+        } else {
+          byEmail.set(email, created.user);
+          createdCount += 1;
+          results.push({
+            rowNumber: rowNum,
+            action: 'create',
+            label: `${name} <${email}>`,
+            message: 'Account created (pending first-time password setup).',
+          });
+        }
+      } catch (err) {
+        failedCount += 1;
+        errors += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: email,
+          message: err?.message || 'Failed to create account.',
+        });
+      }
+    }
+
+    return {
+      entity: safeEntity,
+      dryRun,
+      duplicateMode,
+      summary: { total: rows.length, toCreate, toUpdate, toSkip, errors, createdCount, updatedCount, skippedCount, failedCount },
+      limitInfo: staffCap > 0 ? { label: 'Staff seats', current: activeStaffCount, limit: staffCap } : null,
+      results,
+    };
+  }
+
+  // invoices — Opening fee balances / custom per-student invoices
+  const existingStudents =
+    dbMode === 'mongodb'
+      ? await StudentModel.find({ schoolId: safeSchoolId }).lean()
+      : localState.students.filter((s) => s.schoolId === safeSchoolId);
+  const existingInvoices =
+    dbMode === 'mongodb'
+      ? await FeeInvoiceModel.find({ schoolId: safeSchoolId }).lean()
+      : localState.invoices.filter((i) => i.schoolId === safeSchoolId);
+
+  const studentById = new Map(existingStudents.map((s) => [String(s.id || '').toUpperCase(), s]));
+  const studentByName = new Map(existingStudents.map((s) => [String(s.name || '').trim().toLowerCase(), s]));
+  const invoiceByCode = new Map(
+    existingInvoices.map((i) => [String(i.invoiceCode || '').trim().toUpperCase(), i])
+  );
+  const invoiceByKey = new Map(
+    existingInvoices.map((i) => [
+      `${String(i.studentName || '').trim().toLowerCase()}|${String(i.feeHead || '').trim().toLowerCase()}|${Number(i.amount || 0)}`,
+      i,
+    ])
+  );
+  let nextInvSeq = allocateNextInvoiceSeq(existingInvoices.map((i) => i.invoiceCode));
+  const batchKeys = new Set();
+  const allowedModes = ['UPI', 'Cash', 'Bank Transfer', 'Cheque'];
+
+  for (let idx = 0; idx < rows.length; idx += 1) {
+    const raw = rows[idx] && typeof rows[idx] === 'object' ? rows[idx] : {};
+    const rowNum = Number(raw._rowNumber) || idx + 2;
+    const rawStudentId = sanitizeAdmissionId(raw.studentId || raw.admissionNo);
+    const matchedStudent =
+      (rawStudentId && studentById.get(rawStudentId)) ||
+      (raw.studentName && studentByName.get(String(raw.studentName).trim().toLowerCase())) ||
+      null;
+    const studentName = cleanString(matchedStudent?.name || raw.studentName, 80);
+    const studentId = matchedStudent?.id || rawStudentId || '';
+    const feeHead = cleanString(raw.feeHead, 80) || 'Opening Fee Balance';
+    const amountRaw = parsePositiveNumber(raw.amount);
+    const dueDate = cleanString(raw.dueDate, 32) || getFutureFullDateLabel(10);
+    const rawStatus = cleanString(raw.status, 30).toLowerCase();
+    const status =
+      rawStatus === 'paid' ? 'Paid' : rawStatus === 'overdue' ? 'Overdue' : 'Due';
+    const rawMode = cleanString(raw.paymentMode, 30);
+    const paymentMode =
+      status === 'Paid'
+        ? allowedModes.find((m) => m.toLowerCase() === rawMode.toLowerCase()) || 'Cash'
+        : '';
+    const paymentRef = cleanString(raw.paymentRef, 60);
+    const paidDate = status === 'Paid' ? cleanString(raw.paidDate, 30) || getServerShortDateLabel() : undefined;
+    const rawCode = cleanString(raw.invoiceCode, 32).toUpperCase();
+    const hsnSac = cleanString(raw.hsnSac, 10) || '9992';
+    const gstRate = Number.isFinite(Number(raw.gstRate)) && Number(raw.gstRate) >= 0 ? Number(raw.gstRate) : 0;
+    const taxExempt = gstRate === 0;
+
+    if (!studentName) {
+      errors += 1;
+      failedCount += 1;
+      results.push({
+        rowNumber: rowNum,
+        action: 'error',
+        label: rawStudentId || '(Blank student)',
+        message: 'Student name (or valid admission ID) is required.',
+      });
+      continue;
+    }
+    if (Number.isNaN(amountRaw) || amountRaw <= 0) {
+      errors += 1;
+      failedCount += 1;
+      results.push({
+        rowNumber: rowNum,
+        action: 'error',
+        label: studentName,
+        message: 'Amount must be greater than zero.',
+      });
+      continue;
+    }
+    const amount = Math.round(amountRaw);
+    const compositeKey = `${studentName.toLowerCase()}|${feeHead.toLowerCase()}|${amount}`;
+    const existing =
+      (rawCode && invoiceByCode.get(rawCode)) || invoiceByKey.get(compositeKey) || null;
+    const batchKey = rawCode || compositeKey;
+
+    if (batchKeys.has(batchKey)) {
+      toSkip += 1;
+      skippedCount += 1;
+      results.push({
+        rowNumber: rowNum,
+        action: 'skip',
+        label: `${studentName} · ₹${amount}`,
+        message: 'Duplicate fee row inside this upload batch.',
+      });
+      continue;
+    }
+    batchKeys.add(batchKey);
+
+    if (existing) {
+      if (duplicateMode === 'skip') {
+        toSkip += 1;
+        skippedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'skip',
+          label: `${studentName} · ${existing.invoiceCode}`,
+          message: 'Invoice already exists — skipped.',
+        });
+        continue;
+      }
+      toUpdate += 1;
+      if (dryRun) {
+        results.push({
+          rowNumber: rowNum,
+          action: 'update',
+          label: `${studentName} · ${existing.invoiceCode}`,
+          message: `Will update ₹${amount.toLocaleString('en-IN')} (${status}).`,
+        });
+        continue;
+      }
+      try {
+        const updateDoc = {
+          studentId,
+          studentName,
+          feeHead,
+          amount,
+          dueDate,
+          status,
+          paymentMode,
+          paymentRef,
+          hsnSac,
+          gstRate,
+          taxExempt,
+          ...(status === 'Paid' ? { paidDate } : {}),
+        };
+        if (dbMode === 'mongodb') {
+          await FeeInvoiceModel.updateOne(
+            { schoolId: safeSchoolId, id: existing.id },
+            { $set: updateDoc }
+          );
+        } else {
+          localState.invoices = localState.invoices.map((i) =>
+            i.schoolId === safeSchoolId && i.id === existing.id ? { ...i, ...updateDoc } : i
+          );
+        }
+        updatedCount += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'update',
+          label: `${studentName} · ${existing.invoiceCode}`,
+          message: 'Updated successfully.',
+        });
+      } catch (err) {
+        failedCount += 1;
+        errors += 1;
+        results.push({
+          rowNumber: rowNum,
+          action: 'error',
+          label: studentName,
+          message: err?.message || 'Failed to update invoice.',
+        });
+      }
+      continue;
+    }
+
+    const invNum = nextInvSeq;
+    nextInvSeq += 1;
+    const invoiceCode = rawCode || `#INV-${invNum}`;
+    const receiptNo = status === 'Paid' ? `RCP-${String(school.code || 'SC').toUpperCase()}-${invNum}` : '';
+    toCreate += 1;
+
+    if (dryRun) {
+      results.push({
+        rowNumber: rowNum,
+        action: 'create',
+        label: `${studentName} · ${invoiceCode}`,
+        message: `Will create ${feeHead} — ₹${amount.toLocaleString('en-IN')} (${status})${matchedStudent ? '' : ' [unlinked student name]'}.`,
+      });
+      continue;
+    }
+
+    try {
+      const newInv = {
+        schoolId: safeSchoolId,
+        id: `inv-${String(school.code || 'SC').toLowerCase()}-${invNum}-${Date.now().toString().slice(-4)}-${idx}`,
+        studentId,
+        studentName,
+        invoiceCode,
+        campusName: school.name,
+        feeHead,
+        dueDate,
+        amount,
+        status,
+        paidDate,
+        paymentMode,
+        paymentRef,
+        receiptNo,
+        reminded: false,
+        hsnSac,
+        gstRate,
+        taxExempt,
+        submittedBy: '',
+        submittedAt: '',
+        verifiedBy: status === 'Paid' ? cleanString(actor.name || 'Bulk Import', 80) : '',
+        verifiedAt: status === 'Paid' ? new Date().toISOString() : '',
+        rejectedBy: '',
+        rejectedAt: '',
+        auditTrail: [
+          {
+            action: status === 'Paid' ? 'CHALLAN_CREATED_PAID' : 'CHALLAN_CREATED',
+            actorId: cleanString(actor.userId || '', 60),
+            actorName: cleanString(actor.name || 'Bulk Import', 80),
+            actorRole: cleanString(actor.role || 'finance', 30),
+            statusFrom: '',
+            statusTo: status,
+            paymentMode,
+            paymentRef,
+            note: 'Imported via bulk fee balance upload',
+            at: new Date().toISOString(),
+          },
+        ],
+      };
+      if (dbMode === 'mongodb') {
+        await FeeInvoiceModel.create(newInv);
+      } else {
+        localState.invoices = [newInv, ...localState.invoices];
+      }
+      invoiceByCode.set(invoiceCode.toUpperCase(), newInv);
+      invoiceByKey.set(compositeKey, newInv);
+      createdCount += 1;
+      results.push({
+        rowNumber: rowNum,
+        action: 'create',
+        label: `${studentName} · ${invoiceCode}`,
+        message: 'Created successfully.',
+      });
+    } catch (err) {
+      failedCount += 1;
+      errors += 1;
+      results.push({
+        rowNumber: rowNum,
+        action: 'error',
+        label: studentName,
+        message: err?.message || 'Failed to create invoice.',
+      });
+    }
+  }
+
+  if (!dryRun && dbMode !== 'mongodb') persistLocalStore();
+
+  return {
+    entity: safeEntity,
+    dryRun,
+    duplicateMode,
+    summary: { total: rows.length, toCreate, toUpdate, toSkip, errors, createdCount, updatedCount, skippedCount, failedCount },
+    limitInfo: null,
+    results,
+  };
+}
+
 

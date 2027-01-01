@@ -4,6 +4,7 @@ import { useCampus } from '../context/CampusContext';
 import { downloadSafeCsv } from '../utils/csv';
 import { formatIsoDateForDisplay, getFutureIsoDate } from '../utils/dates';
 import { AcknowledgmentModal, InvoiceStatusBadge, ReceiptModal } from './workspaces/SharedWorkflowPanels';
+import { BulkImportModal } from './BulkImportModal';
 import { RazorpayPayButton } from '../modules/payments'; // [PAYMENTS_MODULE]
 
 const PAYMENT_MODES = ['UPI', 'Cash', 'Bank Transfer', 'Cheque'];
@@ -29,9 +30,11 @@ export function FeesView() {
   } = useCampus();
 
   const isViewer = role === 'student' || role === 'parent';
+  const canBulkImportFees = role === 'school_admin' || role === 'admin' || role === 'finance';
   const isParentPayer = role === 'parent';
   const [composerOpen, setComposerOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [bulkSection, setBulkSection] = useState('all');
   const [bulkFeeHead, setBulkFeeHead] = useState('Term II Tuition Fee');
   const [bulkAmount, setBulkAmount] = useState('14500');
@@ -187,6 +190,18 @@ export function FeesView() {
               </span>
               <span>Export CSV</span>
             </button>
+            {canBulkImportFees && (
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low cursor-pointer font-body text-label-lg"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  upload_file
+                </span>
+                <span>Import Balances</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -1013,6 +1028,11 @@ export function FeesView() {
         invoice={ackInvoice}
         school={activeSchool}
         onClose={() => setAckInvoice(null)}
+      />
+      <BulkImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        initialEntity="invoices"
       />
     </main>
   );

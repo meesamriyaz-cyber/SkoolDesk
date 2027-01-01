@@ -11,6 +11,7 @@ import {
 import {
   addCareItemInDb,
   addStudentNoteInDb,
+  bulkImportEntitiesInDb,
   cleanString,
   createAssignmentInDb,
   createBulkInvoicesInDb,
@@ -1950,6 +1951,81 @@ router.post(
     await resetWorkspaceInDb(req.auth.schoolId);
     emitToSchool(req.auth.schoolId, { type: 'workspace:updated', resource: 'all' });
     res.json(await getWorkspaceSnapshot(req.auth.schoolId, getEffectiveAuth(req)));
+  })
+);
+
+const IMPORT_ROLE_ALLOWLIST = {
+  students: ['school_admin', 'admin'],
+  users: ['school_admin'],
+  invoices: ['school_admin', 'admin', 'finance'],
+};
+
+const IMPORT_WS_RESOURCE = {
+  students: 'students',
+  users: 'schoolUsers',
+  invoices: 'invoices',
+};
+
+function authorizeImportRequest(req, res) {
+  const entity = cleanString(req.params?.entity, 24).toLowerCase();
+  const allowed = IMPORT_ROLE_ALLOWLIST[entity];
+  if (!allowed) {
+    res.status(400).json({ error: 'Unsupported import type. Use students, users, or invoices.' });
+    return null;
+  }
+  const auth = getEffectiveAuth(req);
+  if (!allowed.includes(auth.role)) {
+    res.status(403).json({ error: `Your role (${auth.role}) cannot bulk import ${entity}.` });
+    return null;
+  }
+  return { entity, auth };
+}
+
+router.post(
+  '/import/:entity/preview',
+  requireAuth,
+  requireSchoolTenant,
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const check = authorizeImportRequest(req, res);
+    if (!check) return;
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    const duplicateMode = req.body?.duplicateMode === 'update' ? 'update' : 'skip';
+    const result = await bulkImportEntitiesInDb(req.auth.schoolId, check.entity, rows, {
+      dryRun: true,
+      duplicateMode,
+      actor: check.auth,
+    });
+    if (result?.error) {
+      return res.status(result.code || 400).json({ error: result.error });
+    }
+    return res.json(result);
+  })
+);
+
+router.post(
+  '/import/:entity/commit',
+  requireAuth,
+  requireSchoolTenant,
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const check = authorizeImportRequest(req, res);
+    if (!check) return;
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    const duplicateMode = req.body?.duplicateMode === 'update' ? 'update' : 'skip';
+    const result = await bulkImportEntitiesInDb(req.auth.schoolId, check.entity, rows, {
+      dryRun: false,
+      duplicateMode,
+      actor: check.auth,
+    });
+    if (result?.error) {
+      return res.status(result.code || 400).json({ error: result.error });
+    }
+    emitToSchool(req.auth.schoolId, {
+      type: 'workspace:updated',
+      resource: IMPORT_WS_RESOURCE[check.entity] || 'all',
+    });
+    return res.json(result);
   })
 );
 

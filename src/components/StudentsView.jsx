@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useCampus } from '../context/CampusContext';
 import { downloadSafeCsv } from '../utils/csv';
+import { BulkImportModal } from './BulkImportModal';
 
 const SECTION_META = {
   '10b': { label: 'Class X-B', defaultGrade: 'X-B' },
@@ -36,6 +37,7 @@ export function StudentsView() {
   const hasAssignedClasses = !isFaculty || allowedSectionOptions.length > 0;
   const canEnroll =
     role === 'school_admin' || role === 'admin' || (isFaculty && allowedSectionOptions.length > 0);
+  const canBulkImport = role === 'school_admin' || role === 'admin';
   const canAcademic = role === 'school_admin' || role === 'admin' || role === 'faculty';
   const isViewer = role === 'student' || role === 'parent';
 
@@ -44,6 +46,7 @@ export function StudentsView() {
     allowedSectionOptions.length === 1 ? allowedSectionOptions[0] : 'all'
   );
   const [enrollOpen, setEnrollOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newGrade, setNewGrade] = useState(
@@ -247,6 +250,19 @@ export function StudentsView() {
                 </span>
                 <span>Export CSV</span>
               </button>
+
+              {canBulkImport && (
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low transition-colors duration-state-change cursor-pointer font-body text-label-md"
+                >
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    upload_file
+                  </span>
+                  <span>Import CSV</span>
+                </button>
+              )}
             </>
           )}
 
@@ -321,6 +337,15 @@ export function StudentsView() {
                   Gradebook
                 </button>
               </>
+            )}
+            {canBulkImport && (
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                className="px-gutter-md py-gutter-xs rounded-full bg-light-surface-container dark:bg-dark-surface-container font-body text-label-md whitespace-nowrap"
+              >
+                Import CSV
+              </button>
             )}
             {canEnroll && (
               <button
@@ -759,6 +784,11 @@ export function StudentsView() {
           </aside>
         )}
       </div>
+      <BulkImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        initialEntity="students"
+      />
     </main>
   );
 }

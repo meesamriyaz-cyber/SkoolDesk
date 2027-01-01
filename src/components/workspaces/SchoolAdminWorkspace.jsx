@@ -13,6 +13,7 @@ import { useCampus } from '../../context/CampusContext';
 import { SchoolLogo } from '../SchoolLogo';
 import { downloadSafeCsv } from '../../utils/csv';
 import { LeaveStatusBadge, NoticesFeed } from './SharedWorkflowPanels';
+import { BulkImportModal } from '../BulkImportModal';
 
 const ACCOUNT_ROLES = ['school_admin', 'admin', 'faculty', 'finance', 'student', 'parent'];
 const ADMIN_TABS = [
@@ -25,6 +26,7 @@ const ADMIN_TABS = [
 export function SchoolAdminWorkspace() {
   const {
     activeSchool,
+    role,
     currentUser,
     schoolUsers,
     settings,
@@ -55,6 +57,8 @@ export function SchoolAdminWorkspace() {
   const [roleFilter, setRoleFilter] = useState('All');
   const [userSearch, setUserSearch] = useState('');
   const [addFormOpen, setAddFormOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const canBulkImport = role === 'school_admin' || role === 'admin';
 
   // Add account form state
   const [newRole, setNewRole] = useState('faculty');
@@ -518,6 +522,18 @@ export function SchoolAdminWorkspace() {
                 </span>
                 <span>Export CSV</span>
               </button>
+              {canBulkImport && (
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  className="inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded-full border border-light-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low font-body text-label-md cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    upload_file
+                  </span>
+                  <span>Import Data</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setAddFormOpen((o) => !o)}
@@ -1309,6 +1325,11 @@ export function SchoolAdminWorkspace() {
           </section>
         </div>
       )}
+      <BulkImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        initialEntity="users"
+      />
     </main>
   );
 }
