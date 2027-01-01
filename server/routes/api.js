@@ -9,6 +9,13 @@ import {
   signSessionToken,
 } from '../auth.js';
 import {
+  clearRateLimitKey,
+  getClientIp,
+  getRateLimitStatus,
+  recordRateLimitHit,
+  sendRateLimited,
+} from '../rateLimiter.js';
+import {
   addCareItemInDb,
   addStudentNoteInDb,
   bulkImportEntitiesInDb,
@@ -31,6 +38,7 @@ import {
   deleteNoticeInDb,
   deleteSchoolUserInDb,
   deleteStudentInDb,
+  exportSchoolBackupInDb,
   findSchoolUserByEmail,
   findSchoolUserById,
   getAllowedMessageContactsInDb,
@@ -43,6 +51,7 @@ import {
   getNoticeByIdInDb,
   getPlatformAuthInfo,
   getPlatformOverviewInDb,
+  getSchoolAuditLogInDb,
   getSchoolRecord,
   getSchoolsDirectory,
   getSchoolUsersPublic,
@@ -173,6 +182,13 @@ router.get(
 router.post(
   '/auth/lookup',
   asyncHandler(async (req, res) => {
+    const ipKey = `lookup:ip:${getClientIp(req)}`;
+    const ipStatus = getRateLimitStatus(ipKey, { maxAttempts: 40, windowMs: 15 * 60 * 1000 });
+    if (!ipStatus.allowed) {
+      return sendRateLimited(res, ipStatus.retryAfterSec);
+    }
+    recordRateLimitHit(ipKey, { windowMs: 15 * 60 * 1000 });
+
     const schoolId = cleanString(req.body?.schoolId, 60);
     const email = cleanString(req.body?.email, 120).toLowerCase();
     if (!schoolId || !email || !email.includes('@')) {
@@ -192,11 +208,19 @@ router.post(
 router.post(
   '/auth/activate',
   asyncHandler(async (req, res) => {
+    const windowMs = 15 * 60 * 1000;
+    const ipKey = `activate:ip:${getClientIp(req)}`;
+    const ipStatus = getRateLimitStatus(ipKey, { maxAttempts: 12, windowMs });
+    if (!ipStatus.allowed) {
+      return sendRateLimited(res, ipStatus.retryAfterSec);
+    }
+
     const schoolId = cleanString(req.body?.schoolId, 60);
     const email = cleanString(req.body?.email, 120).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
 
     if (!schoolId || !email || !email.includes('@')) {
+      recordRateLimitHit(ipKey, { windowMs });
       return res.status(400).json({ error: 'Valid school and email are required.' });
     }
     if (password.length < 6 || password.length > 128) {
@@ -205,6 +229,7 @@ router.post(
 
     const school = await getSchoolRecord(schoolId);
     if (!school) {
+      recordRateLimitHit(ipKey, { windowMs });
       return res.status(404).json({ error: 'Selected school was not found.' });
     }
     if ((school.billing?.status || school.status) === 'Suspended') {
@@ -215,9 +240,11 @@ router.post(
 
     const user = await findSchoolUserByEmail(schoolId, email);
     if (!user || user.status === 'Disabled') {
+      recordRateLimitHit(ipKey, { windowMs });
       return res.status(401).json({ error: 'Account not found or disabled for this school.' });
     }
     if (user.passwordHash) {
+      recordRateLimitHit(ipKey, { windowMs });
       return res.status(409).json({
         error: 'This account is already activated. Please sign in with your password.',
       });
@@ -225,6 +252,7 @@ router.post(
 
     const hash = await bcrypt.hash(password, 10);
     const updatedUser = await setSchoolUserPasswordHash(schoolId, user.id, hash);
+    clearRateLimitKey(ipKey);
     const token = issueTokenForUser(updatedUser);
     return res.json({
       token,
@@ -238,6 +266,18 @@ router.post(
 router.post(
   '/auth/login',
   asyncHandler(async (req, res) => {
+    const windowMs = 15 * 60 * 1000;
+    const clientIp = getClientIp(req);
+    const ipKey = `login:ip:${clientIp}`;
+    const ipStatus = getRateLimitStatus(ipKey, { maxAttempts: 20, windowMs });
+    if (!ipStatus.allowed) {
+      return sendRateLimited(
+        res,
+        ipStatus.retryAfterSec,
+        'Too many sign-in attempts from this network. Please wait before trying again.'
+      );
+    }
+
     const role = cleanString(req.body?.role, 24);
     const schoolId = cleanString(req.body?.schoolId, 60);
     const email = cleanString(req.body?.email, 120).toLowerCase();
@@ -250,10 +290,18 @@ router.post(
 
     // 1. Isolated SaaS Provider Platform Login (root /)
     if (role === 'saas_admin') {
+      const adminKey = `login:platform:${clientIp}`;
+      const adminStatus = getRateLimitStatus(adminKey, { maxAttempts: 8, windowMs });
+      if (!adminStatus.allowed) {
+        return sendRateLimited(res, adminStatus.retryAfterSec);
+      }
       const platformAuth = getPlatformAuthInfo();
       if (platformAuth.protected && !constantTimeMatch(password, platformAuth.passcode)) {
+        recordRateLimitHit(ipKey, { windowMs });
+        recordRateLimitHit(adminKey, { windowMs });
         return res.status(401).json({ error: 'Invalid SaaS Provider passcode.' });
       }
+      clearRateLimitKey(adminKey);
       const token = signSessionToken({
         role: 'saas_admin',
         schoolId: 'platform',
@@ -282,8 +330,19 @@ router.post(
       return res.status(400).json({ error: 'School email and password are required.' });
     }
 
+    const acctKey = `login:acct:${schoolId}:${email}`;
+    const acctStatus = getRateLimitStatus(acctKey, { maxAttempts: 8, windowMs });
+    if (!acctStatus.allowed) {
+      return sendRateLimited(
+        res,
+        acctStatus.retryAfterSec,
+        'This account is temporarily locked after repeated failed sign-ins. Try again later or contact your School Admin.'
+      );
+    }
+
     const school = await getSchoolRecord(schoolId);
     if (!school) {
+      recordRateLimitHit(ipKey, { windowMs });
       return res.status(404).json({ error: 'Selected school was not found.' });
     }
     if ((school.billing?.status || school.status) === 'Suspended') {
@@ -294,6 +353,8 @@ router.post(
 
     const user = await findSchoolUserByEmail(schoolId, email);
     if (!user || user.status === 'Disabled') {
+      recordRateLimitHit(ipKey, { windowMs });
+      recordRateLimitHit(acctKey, { windowMs });
       return res.status(401).json({ error: 'Invalid email or password for this school.' });
     }
 
@@ -306,15 +367,73 @@ router.post(
 
     const verified = await bcrypt.compare(password, user.passwordHash);
     if (!verified) {
+      recordRateLimitHit(ipKey, { windowMs });
+      recordRateLimitHit(acctKey, { windowMs });
       return res.status(401).json({ error: 'Invalid email or password for this school.' });
     }
 
+    clearRateLimitKey(acctKey);
     const token = issueTokenForUser(user);
     return res.json({
       token,
       role: user.role,
       schoolId: user.schoolId,
       user: formatSafeUserResponse(user),
+    });
+  })
+);
+
+// Self-service password change for any signed-in customer school user
+router.post(
+  '/auth/change-password',
+  requireAuth,
+  requireSchoolTenant,
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const windowMs = 15 * 60 * 1000;
+    const userKey = `chpw:${req.auth.schoolId}:${req.auth.userId}`;
+    const limitStatus = getRateLimitStatus(userKey, { maxAttempts: 10, windowMs });
+    if (!limitStatus.allowed) {
+      return sendRateLimited(res, limitStatus.retryAfterSec);
+    }
+
+    const currentPassword =
+      typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword =
+      typeof req.body?.newPassword === 'string' ? req.body.newPassword.trim() : '';
+
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ error: 'Current password and new password are required.' });
+    }
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      return res.status(400).json({ error: 'New password must be between 6 and 128 characters.' });
+    }
+    if (currentPassword === newPassword) {
+      return res.status(400).json({ error: 'New password must be different from your current password.' });
+    }
+
+    const user = await findSchoolUserById(req.auth.schoolId, req.auth.userId);
+    if (!user || user.status === 'Disabled') {
+      return res.status(401).json({ error: 'Account session is no longer active.' });
+    }
+    if (!user.passwordHash) {
+      return res.status(409).json({ error: 'Account password is not initialized yet.' });
+    }
+
+    const matches = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!matches) {
+      recordRateLimitHit(userKey, { windowMs });
+      return res.status(401).json({ error: 'Current password is incorrect.' });
+    }
+
+    const hash = await bcrypt.hash(newPassword, 10);
+    const updatedUser = await setSchoolUserPasswordHash(req.auth.schoolId, user.id, hash);
+    clearRateLimitKey(userKey);
+    const token = issueTokenForUser(updatedUser);
+    return res.json({
+      ok: true,
+      token,
+      user: formatSafeUserResponse(updatedUser),
     });
   })
 );
@@ -1943,14 +2062,65 @@ router.post(
   requireRoles('school_admin', 'admin'),
   asyncHandler(rejectSuspendedSchool),
   asyncHandler(async (req, res) => {
-    if (process.env.NODE_ENV === 'production' && process.env.ALLOW_WORKSPACE_RESET !== 'true') {
+    const school = await getSchoolRecord(req.auth.schoolId);
+    const schoolStatus = school?.billing?.status || school?.status || 'Active';
+    const isTrial = schoolStatus === 'Trial';
+    const explicitlyAllowed = process.env.ALLOW_WORKSPACE_RESET === 'true';
+    if (!isTrial && !explicitlyAllowed) {
       return res.status(403).json({
-        error: 'Workspace reset is disabled in production to protect live school records.',
+        error: 'Workspace reset is restricted to Trial schools to protect live school records.',
+      });
+    }
+    const typedConfirm = cleanString(req.body?.confirmSchoolName, 100).toLowerCase();
+    const validNames = [
+      String(school?.shortName || '').trim().toLowerCase(),
+      String(school?.name || '').trim().toLowerCase(),
+    ].filter(Boolean);
+    if (!typedConfirm || !validNames.includes(typedConfirm)) {
+      return res.status(400).json({
+        error: `Please type "${school?.shortName || school?.name}" to confirm resetting this trial workspace.`,
       });
     }
     await resetWorkspaceInDb(req.auth.schoolId);
     emitToSchool(req.auth.schoolId, { type: 'workspace:updated', resource: 'all' });
     res.json(await getWorkspaceSnapshot(req.auth.schoolId, getEffectiveAuth(req)));
+  })
+);
+
+router.get(
+  '/workspace/audit-log',
+  requireAuth,
+  requireSchoolTenant,
+  requireRoles('school_admin', 'admin'),
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const limit = Number(req.query?.limit) || 120;
+    const payload = await getSchoolAuditLogInDb(req.auth.schoolId, limit);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(payload);
+  })
+);
+
+router.get(
+  '/workspace/backup',
+  requireAuth,
+  requireSchoolTenant,
+  requireRoles('school_admin', 'admin'),
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const backup = await exportSchoolBackupInDb(req.auth.schoolId);
+    if (!backup) {
+      return res.status(404).json({ error: 'School record not found.' });
+    }
+    const safeSlug = String(req.auth.schoolId || 'school').replace(/[^a-z0-9-]/gi, '-').toLowerCase();
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${safeSlug}-backup-${dateStamp}.json"`
+    );
+    return res.send(JSON.stringify(backup, null, 2));
   })
 );
 

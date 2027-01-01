@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   computeBillingBreakdown,
   formatINR,
@@ -20,6 +20,7 @@ const ADMIN_TABS = [
   { key: 'users', label: 'Users & Access' },
   { key: 'notices', label: 'Circulars & Alerts' },
   { key: 'leaves', label: 'Gate & Leaves' },
+  { key: 'audit', label: 'Activity Log' },
   { key: 'system', label: 'Automation & License' },
 ];
 
@@ -50,6 +51,7 @@ export function SchoolAdminWorkspace() {
     addCareLogItem,
     setView,
     showToast,
+    apiRequest,
   } = useCampus();
 
   const [activeTab, setActiveTab] = useState('users');
@@ -58,7 +60,30 @@ export function SchoolAdminWorkspace() {
   const [userSearch, setUserSearch] = useState('');
   const [addFormOpen, setAddFormOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [auditEvents, setAuditEvents] = useState([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState('');
+  const [auditCategory, setAuditCategory] = useState('All');
   const canBulkImport = role === 'school_admin' || role === 'admin';
+
+  const loadAuditLog = async () => {
+    setAuditLoading(true);
+    setAuditError('');
+    try {
+      const data = await apiRequest('/api/workspace/audit-log?limit=150');
+      setAuditEvents(Array.isArray(data?.events) ? data.events : []);
+    } catch (err) {
+      setAuditError(err?.message || 'Unable to load activity log.');
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'audit') {
+      loadAuditLog();
+    }
+  }, [activeTab]);
 
   // Add account form state
   const [newRole, setNewRole] = useState('faculty');
@@ -1069,7 +1094,151 @@ export function SchoolAdminWorkspace() {
         </div>
       )}
 
-      {/* Tab 4: Automation & License */}
+      {/* Tab 4: Activity & Audit Log */}
+      {activeTab === 'audit' && (
+        <section
+          aria-label="School activity and audit log"
+          className="bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-md"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-gutter-sm">
+            <div>
+              <h2 className="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface">
+                School activity &amp; audit log
+              </h2>
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                Recent fee verifications, leave approvals, circulars, gate logs, and roll submissions
+              </p>
+            </div>
+            <div className="flex items-center gap-gutter-xs flex-wrap">
+              <button
+                type="button"
+                disabled={auditLoading}
+                onClick={loadAuditLog}
+                className="inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded-full border border-light-outline-variant text-light-on-surface font-body text-label-md cursor-pointer disabled:opacity-50"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  refresh
+                </span>
+                <span>{auditLoading ? 'Loading…' : 'Refresh'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={auditEvents.length === 0}
+                onClick={() => {
+                  const filtered =
+                    auditCategory === 'All'
+                      ? auditEvents
+                      : auditEvents.filter((ev) => ev.category === auditCategory);
+                  downloadSafeCsv(
+                    `${activeSchool?.id || 'school'}-audit-log.csv`,
+                    ['Timestamp', 'Category', 'Action', 'Actor', 'Detail'],
+                    filtered.map((ev) => [
+                      ev.at || '',
+                      ev.category || '',
+                      ev.action || '',
+                      ev.actor || '',
+                      ev.detail || '',
+                    ])
+                  );
+                  showToast(`Exported ${filtered.length} activity event(s) to CSV.`);
+                }}
+                className="inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded-full bg-light-primary text-light-on-primary font-body text-label-md cursor-pointer disabled:opacity-50"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  download
+                </span>
+                <span>Export CSV</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-gutter-xs">
+            {['All', 'Fees', 'Leaves', 'Circulars', 'Gate & Care', 'Attendance'].map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setAuditCategory(cat)}
+                className={`px-gutter-md py-1 rounded-full font-body text-label-md cursor-pointer transition-colors ${
+                  auditCategory === cat
+                    ? 'bg-light-primary text-light-on-primary'
+                    : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {auditError && (
+            <p className="rounded-md bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
+              {auditError}
+            </p>
+          )}
+
+          {(() => {
+            const visible =
+              auditCategory === 'All'
+                ? auditEvents
+                : auditEvents.filter((ev) => ev.category === auditCategory);
+            if (auditLoading && visible.length === 0) {
+              return (
+                <p className="py-gutter-lg text-center font-body text-body-sm text-light-on-surface-variant">
+                  Loading recent school activity…
+                </p>
+              );
+            }
+            if (visible.length === 0) {
+              return (
+                <p className="py-gutter-lg text-center font-body text-body-sm text-light-on-surface-variant">
+                  No activity events found for this category yet.
+                </p>
+              );
+            }
+            return (
+              <div className="divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+                {visible.map((ev) => {
+                  const timeLabel = ev.at
+                    ? new Date(ev.at).toLocaleString('en-IN', {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      })
+                    : '—';
+                  return (
+                    <div
+                      key={ev.id}
+                      className="py-gutter-sm flex flex-wrap items-start justify-between gap-gutter-sm"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-gutter-xs">
+                          <span className="px-gutter-sm py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high font-mono text-[10px] uppercase text-light-on-surface-variant">
+                            {ev.category}
+                          </span>
+                          <p className="font-body text-label-lg text-light-on-surface dark:text-dark-on-surface">
+                            {ev.action}
+                          </p>
+                        </div>
+                        <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
+                          {ev.detail}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-body text-label-md text-light-on-surface dark:text-dark-on-surface">
+                          {ev.actor}
+                        </p>
+                        <p className="font-mono text-[11px] text-light-on-surface-variant tabular-nums">
+                          {timeLabel}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </section>
+      )}
+
+      {/* Tab 5: Automation & License */}
       {activeTab === 'system' && (
         <div className="grid grid-cols-1 md:grid-cols-12 gap-gutter-lg items-start">
           <section

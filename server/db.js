@@ -6382,4 +6382,248 @@ export async function bulkImportEntitiesInDb(schoolId, entity, rows, options = {
   };
 }
 
+function safeBackupSchoolObject(schoolDoc) {
+  const raw = stripMongoFields(schoolDoc);
+  if (!raw || typeof raw !== 'object') return null;
+  const copy = { ...raw };
+  delete copy.rolePasscodes;
+  delete copy.adminPasscodeHash;
+  delete copy.passcodeHash;
+  delete copy.paymentSecrets;
+  delete copy.webhookSecret;
+  return copy;
+}
+
+export async function getSchoolAuditLogInDb(schoolId, limit = 120) {
+  const safeSchoolId = cleanString(schoolId, 60);
+  const maxItems = Math.max(10, Math.min(300, Number(limit) || 120));
+
+  let invoices = [];
+  let leaveRequests = [];
+  let notices = [];
+  let careItems = [];
+  let attendanceLogs = [];
+
+  if (dbMode === 'mongodb') {
+    [invoices, leaveRequests, notices, careItems, attendanceLogs] = await Promise.all([
+      FeeInvoiceModel.find({ schoolId: safeSchoolId }).sort({ createdAt: -1 }).limit(150).lean(),
+      LeaveRequestModel.find({ schoolId: safeSchoolId }).sort({ createdAt: -1 }).limit(80).lean(),
+      NoticeModel.find({ schoolId: safeSchoolId }).sort({ createdAt: -1 }).limit(80).lean(),
+      CareItemModel.find({ schoolId: safeSchoolId }).sort({ createdAt: -1 }).limit(80).lean(),
+      AttendanceLogModel.find({ schoolId: safeSchoolId }).sort({ date: -1 }).limit(40).lean(),
+    ]);
+  } else {
+    invoices = (localState.invoices || []).filter((i) => i.schoolId === safeSchoolId).slice(0, 150);
+    leaveRequests = (localState.leaveRequests || []).filter((l) => l.schoolId === safeSchoolId).slice(0, 80);
+    notices = (localState.notices || []).filter((n) => n.schoolId === safeSchoolId).slice(0, 80);
+    careItems = (localState.careItems || []).filter((c) => c.schoolId === safeSchoolId).slice(0, 80);
+    attendanceLogs = (localState.attendanceLogs || []).filter((a) => a.schoolId === safeSchoolId).slice(0, 40);
+  }
+
+  const events = [];
+
+  for (const inv of invoices) {
+    const trail = Array.isArray(inv.auditTrail) ? inv.auditTrail : [];
+    for (let i = 0; i < trail.length; i += 1) {
+      const ev = trail[i];
+      events.push({
+        id: `inv-${inv.id}-${i}`,
+        category: 'Fees',
+        action: String(ev.action || 'FEE_EVENT').replace(/_/g, ' '),
+        actor: ev.actorName || ev.actorRole || 'Accounts Desk',
+        actorRole: ev.actorRole || '',
+        detail: `${inv.invoiceCode || inv.id} · ${inv.studentName || 'Student'}${ev.paymentRef ? ` · Ref ${ev.paymentRef}` : ''}${ev.note ? ` · ${ev.note}` : ''}`,
+        at: ev.at || inv.updatedAt || inv.createdAt || '',
+      });
+    }
+  }
+
+  for (const lv of leaveRequests) {
+    if (lv.reviewedBy || (lv.status && lv.status !== 'Pending')) {
+      events.push({
+        id: `lv-dec-${lv.id}`,
+        category: 'Leaves',
+        action: `Leave ${lv.status || 'Updated'}`,
+        actor: lv.reviewedBy || 'School Admin',
+        actorRole: 'admin',
+        detail: `${lv.applicantName || lv.studentName || 'Applicant'} · ${lv.reason || lv.type || 'Leave request'}`,
+        at: lv.reviewedAt || lv.updatedAt || lv.createdAt || '',
+      });
+    } else {
+      events.push({
+        id: `lv-new-${lv.id}`,
+        category: 'Leaves',
+        action: 'Leave Requested',
+        actor: lv.applicantName || lv.studentName || 'Applicant',
+        actorRole: lv.applicantRole || '',
+        detail: `${lv.type || 'Request'} · ${lv.reason || lv.dates || ''}`,
+        at: lv.createdAt || '',
+      });
+    }
+  }
+
+  for (const nt of notices) {
+    events.push({
+      id: `nt-${nt.id}`,
+      category: 'Circulars',
+      action: nt.priority === 'Urgent' ? 'Urgent Circular Posted' : 'Circular Posted',
+      actor: nt.authorName || 'School Desk',
+      actorRole: nt.authorRole || '',
+      detail: `${nt.title || 'Notice'} · Audience: ${nt.audience || 'all'}`,
+      at: nt.createdAt || '',
+    });
+  }
+
+  for (const ci of careItems) {
+    events.push({
+      id: `care-${ci.id}`,
+      category: 'Gate & Care',
+      action: `${ci.category || 'Care'} · ${ci.status || 'Logged'}`,
+      actor: ci.loggedBy || 'Campus Desk',
+      actorRole: '',
+      detail: `${ci.title || ''}${ci.subtitle ? ` · ${ci.subtitle}` : ''}`,
+      at: ci.updatedAt || ci.createdAt || '',
+    });
+  }
+
+  for (const al of attendanceLogs) {
+    if (al.submittedAt || al.submitted) {
+      events.push({
+        id: `att-${al.date}-${al.section}`,
+        category: 'Attendance',
+        action: `Roll Submitted (${al.section === '11a' ? 'XI-A' : 'X-B'})`,
+        actor: al.submittedBy || 'Class Teacher',
+        actorRole: 'faculty',
+        detail: `${al.date || ''} · ${(al.records || []).length} student record(s)`,
+        at: al.submittedAt || al.updatedAt || al.date || '',
+      });
+    }
+  }
+
+  events.sort((a, b) => {
+    const ta = a.at ? new Date(a.at).getTime() : 0;
+    const tb = b.at ? new Date(b.at).getTime() : 0;
+    return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+  });
+
+  return {
+    schoolId: safeSchoolId,
+    generatedAt: new Date().toISOString(),
+    total: events.length,
+    events: events.slice(0, maxItems),
+  };
+}
+
+export async function exportSchoolBackupInDb(schoolId) {
+  const safeSchoolId = cleanString(schoolId, 60);
+
+  if (dbMode === 'mongodb') {
+    const [
+      schoolDoc,
+      students,
+      userDocs,
+      rollStudents,
+      attendanceLogs,
+      gradebookEntries,
+      invoices,
+      assignments,
+      leaveRequests,
+      notices,
+      careItems,
+      triageItems,
+    ] = await Promise.all([
+      SchoolModel.findOne({ id: safeSchoolId }).lean(),
+      StudentModel.find({ schoolId: safeSchoolId }).sort({ id: 1 }).lean(),
+      SchoolUserModel.find({ schoolId: safeSchoolId }).sort({ role: 1, name: 1 }).lean(),
+      RollStudentModel.find({ schoolId: safeSchoolId }).sort({ id: 1 }).lean(),
+      AttendanceLogModel.find({ schoolId: safeSchoolId }).sort({ date: -1 }).lean(),
+      GradebookEntryModel.find({ schoolId: safeSchoolId }).lean(),
+      FeeInvoiceModel.find({ schoolId: safeSchoolId }).sort({ createdAt: -1 }).lean(),
+      AssignmentModel.find({ schoolId: safeSchoolId }).sort({ createdAt: -1 }).lean(),
+      LeaveRequestModel.find({ schoolId: safeSchoolId }).sort({ createdAt: -1 }).lean(),
+      NoticeModel.find({ schoolId: safeSchoolId }).sort({ createdAt: -1 }).lean(),
+      CareItemModel.find({ schoolId: safeSchoolId }).sort({ createdAt: -1 }).lean(),
+      TriageItemModel.find({ schoolId: safeSchoolId }).lean(),
+    ]);
+
+    if (!schoolDoc) return null;
+
+    return {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      school: safeBackupSchoolObject(schoolDoc),
+      counts: {
+        students: students.length,
+        users: userDocs.length,
+        attendanceLogs: attendanceLogs.length,
+        gradebookEntries: gradebookEntries.length,
+        invoices: invoices.length,
+        assignments: assignments.length,
+        leaveRequests: leaveRequests.length,
+        notices: notices.length,
+        careItems: careItems.length,
+      },
+      data: {
+        students: students.map(stripMongoFields),
+        users: userDocs.map(formatUserPublic),
+        rollStudents: rollStudents.map(stripMongoFields),
+        attendanceLogs: attendanceLogs.map(stripMongoFields),
+        gradebookEntries: gradebookEntries.map(stripMongoFields),
+        invoices: invoices.map(stripMongoFields),
+        assignments: assignments.map(stripMongoFields),
+        leaveRequests: leaveRequests.map(stripMongoFields),
+        notices: notices.map(stripMongoFields),
+        careItems: careItems.map(stripMongoFields),
+        triageItems: triageItems.map(stripMongoFields),
+      },
+    };
+  }
+
+  const schoolDoc = localState.schools.find((s) => s.id === safeSchoolId);
+  if (!schoolDoc) return null;
+
+  const students = (localState.students || []).filter((s) => s.schoolId === safeSchoolId);
+  const users = (localState.users || []).filter((u) => u.schoolId === safeSchoolId).map(formatUserPublic);
+  const rollStudents = (localState.rollStudents || []).filter((r) => r.schoolId === safeSchoolId);
+  const attendanceLogs = (localState.attendanceLogs || []).filter((a) => a.schoolId === safeSchoolId);
+  const gradebookEntries = (localState.gradebookEntries || []).filter((g) => g.schoolId === safeSchoolId);
+  const invoices = (localState.invoices || []).filter((i) => i.schoolId === safeSchoolId);
+  const assignments = (localState.assignments || []).filter((a) => a.schoolId === safeSchoolId);
+  const leaveRequests = (localState.leaveRequests || []).filter((l) => l.schoolId === safeSchoolId);
+  const notices = (localState.notices || []).filter((n) => n.schoolId === safeSchoolId);
+  const careItems = (localState.careItems || []).filter((c) => c.schoolId === safeSchoolId);
+  const triageItems = (localState.triageItems || []).filter((t) => t.schoolId === safeSchoolId);
+
+  return {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    school: safeBackupSchoolObject(schoolDoc),
+    counts: {
+      students: students.length,
+      users: users.length,
+      attendanceLogs: attendanceLogs.length,
+      gradebookEntries: gradebookEntries.length,
+      invoices: invoices.length,
+      assignments: assignments.length,
+      leaveRequests: leaveRequests.length,
+      notices: notices.length,
+      careItems: careItems.length,
+    },
+    data: {
+      students,
+      users,
+      rollStudents,
+      attendanceLogs,
+      gradebookEntries,
+      invoices,
+      assignments,
+      leaveRequests,
+      notices,
+      careItems,
+      triageItems,
+    },
+  };
+}
+
+
 

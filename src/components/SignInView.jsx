@@ -3,6 +3,7 @@ import { useCampus } from '../context/CampusContext';
 import { getContrastTextColor } from '../data/campusData';
 import { SchoolLogo } from './SchoolLogo';
 import { PWAInstallButton } from './PWAInstallButton';
+import { LegalPoliciesModal } from './LegalPoliciesModal';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   PROVIDER_EMAIL,
@@ -82,6 +83,9 @@ export function SignInView() {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [showEmailGuide, setShowEmailGuide] = useState(false);
+  const [legalOpen, setLegalOpen] = useState(false);
+  const [legalTab, setLegalTab] = useState('privacy');
+  const isTrialSchool = selectedSchoolSummary?.status === 'Trial';
 
   useEffect(() => {
     setStep('email');
@@ -377,6 +381,19 @@ export function SignInView() {
                 {submitting ? 'Signing in...' : 'Sign in'}
               </button>
               <PWAInstallButton />
+              <div className="pt-gutter-xs flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11.5px] font-body text-light-on-surface-variant">
+                <button type="button" onClick={() => { setLegalTab('privacy'); setLegalOpen(true); }} className="hover:underline cursor-pointer">
+                  Privacy Policy
+                </button>
+                <span aria-hidden="true">·</span>
+                <button type="button" onClick={() => { setLegalTab('terms'); setLegalOpen(true); }} className="hover:underline cursor-pointer">
+                  Terms of Service
+                </button>
+                <span aria-hidden="true">·</span>
+                <button type="button" onClick={() => { setLegalTab('refund'); setLegalOpen(true); }} className="hover:underline cursor-pointer">
+                  Refund Policy
+                </button>
+              </div>
             </form>
           ) : (
             <div className="flex flex-col gap-gutter-md">
@@ -545,46 +562,50 @@ export function SignInView() {
                 </button>
               </form>
 
-              {/* Subtle unauthenticated account-format reference (emails only, zero passwords) */}
+              {/* Sample email directory shown ONLY for Trial/demo schools */}
               <div className="pt-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-xs">
-                <button
-                  type="button"
-                  onClick={() => setShowEmailGuide((g) => !g)}
-                  className="flex items-center justify-between text-left font-body text-label-md text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
-                >
-                  <span>Sample account email directory ({selectedSchoolSummary?.shortName})</span>
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                    {showEmailGuide ? 'expand_less' : 'expand_more'}
-                  </span>
-                </button>
+                {isTrialSchool && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowEmailGuide((g) => !g)}
+                      className="flex items-center justify-between text-left font-body text-label-md text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
+                    >
+                      <span>Trial account email directory ({selectedSchoolSummary?.shortName})</span>
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        {showEmailGuide ? 'expand_less' : 'expand_more'}
+                      </span>
+                    </button>
 
-                {showEmailGuide && (
-                  <div className="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-outline-variant p-gutter-sm flex flex-col gap-1 max-h-48 overflow-y-auto">
-                    <p className="font-body text-body-sm text-light-on-surface-variant mb-1">
-                      Select an email below to sign in (first-time logins set a personal password).
-                    </p>
-                    {sampleEmails.map((entry) => (
-                      <button
-                        key={entry.email}
-                        type="button"
-                        onClick={() => {
-                          setEmail(entry.email);
-                          setStep('email');
-                          setPassword('');
-                          setConfirmPassword('');
-                          setErrorMsg('');
-                        }}
-                        className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-1 rounded hover:bg-light-surface-container dark:hover:bg-dark-surface-container text-left cursor-pointer"
-                      >
-                        <span className="font-body text-label-md text-light-on-surface dark:text-dark-on-surface shrink-0">
-                          {entry.role}
-                        </span>
-                        <span className="font-mono text-mono-sm text-light-on-surface-variant truncate">
-                          {entry.email}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                    {showEmailGuide && (
+                      <div className="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-outline-variant p-gutter-sm flex flex-col gap-1 max-h-48 overflow-y-auto">
+                        <p className="font-body text-body-sm text-light-on-surface-variant mb-1">
+                          Select an email below to sign in (first-time logins set a personal password).
+                        </p>
+                        {sampleEmails.map((entry) => (
+                          <button
+                            key={entry.email}
+                            type="button"
+                            onClick={() => {
+                              setEmail(entry.email);
+                              setStep('email');
+                              setPassword('');
+                              setConfirmPassword('');
+                              setErrorMsg('');
+                            }}
+                            className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-1 rounded hover:bg-light-surface-container dark:hover:bg-dark-surface-container text-left cursor-pointer"
+                          >
+                            <span className="font-body text-label-md text-light-on-surface dark:text-dark-on-surface shrink-0">
+                              {entry.role}
+                            </span>
+                            <span className="font-mono text-mono-sm text-light-on-surface-variant truncate">
+                              {entry.email}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
                 )}
 
                 <div className="pt-gutter-xs flex items-center justify-between gap-gutter-sm text-body-sm">
@@ -604,11 +625,29 @@ export function SignInView() {
                 <div className="pt-gutter-xs">
                   <PWAInstallButton />
                 </div>
+                <div className="pt-gutter-xs flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11.5px] font-body text-light-on-surface-variant">
+                  <button type="button" onClick={() => { setLegalTab('privacy'); setLegalOpen(true); }} className="hover:underline cursor-pointer">
+                    Privacy Policy
+                  </button>
+                  <span aria-hidden="true">·</span>
+                  <button type="button" onClick={() => { setLegalTab('terms'); setLegalOpen(true); }} className="hover:underline cursor-pointer">
+                    Terms
+                  </button>
+                  <span aria-hidden="true">·</span>
+                  <button type="button" onClick={() => { setLegalTab('refund'); setLegalOpen(true); }} className="hover:underline cursor-pointer">
+                    Fee &amp; Refund Policy
+                  </button>
+                </div>
               </div>
             </div>
           )}
         </section>
       </main>
+      <LegalPoliciesModal
+        open={legalOpen}
+        initialTab={legalTab}
+        onClose={() => setLegalOpen(false)}
+      />
     </div>
   );
 }

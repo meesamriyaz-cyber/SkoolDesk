@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useCampus } from '../context/CampusContext';
 import { downloadSafeCsv } from '../utils/csv';
 import { BulkImportModal } from './BulkImportModal';
+import { OfficialDocumentsModal } from './OfficialDocumentsModal';
 
 const SECTION_META = {
   '10b': { label: 'Class X-B', defaultGrade: 'X-B' },
@@ -47,6 +48,7 @@ export function StudentsView() {
   );
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [batchDocsOpen, setBatchDocsOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newGrade, setNewGrade] = useState(
@@ -251,6 +253,18 @@ export function StudentsView() {
                 <span>Export CSV</span>
               </button>
 
+              <button
+                type="button"
+                disabled={filteredStudents.length === 0}
+                onClick={() => setBatchDocsOpen(true)}
+                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low transition-colors duration-state-change cursor-pointer font-body text-label-md disabled:opacity-50"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  badge
+                </span>
+                <span>ID &amp; Admit Cards</span>
+              </button>
+
               {canBulkImport && (
                 <button
                   type="button"
@@ -337,6 +351,15 @@ export function StudentsView() {
                   Gradebook
                 </button>
               </>
+            )}
+            {canAcademic && filteredStudents.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setBatchDocsOpen(true)}
+                className="px-gutter-md py-gutter-xs rounded-full bg-light-surface-container dark:bg-dark-surface-container font-body text-label-md whitespace-nowrap"
+              >
+                ID Cards
+              </button>
             )}
             {canBulkImport && (
               <button
@@ -788,6 +811,14 @@ export function StudentsView() {
         open={importOpen}
         onClose={() => setImportOpen(false)}
         initialEntity="students"
+      />
+      <OfficialDocumentsModal
+        open={batchDocsOpen}
+        onClose={() => setBatchDocsOpen(false)}
+        school={activeSchool}
+        batchStudents={filteredStudents}
+        initialDoc="idcard"
+        role={role}
       />
     </main>
   );

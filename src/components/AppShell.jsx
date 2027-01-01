@@ -5,6 +5,8 @@ import { useCampus } from '../context/CampusContext';
 import { SchoolLogo } from './SchoolLogo';
 import { OfflineSyncBar } from './OfflineSyncBar';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ChangePasswordModal } from './ChangePasswordModal';
+import { LegalPoliciesModal } from './LegalPoliciesModal';
 
 export function AppShell({ children }) {
   const {
@@ -34,7 +36,12 @@ export function AppShell({ children }) {
   const [notifOpen, setNotifOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState('');
   const [syncDrawerOpen, setSyncDrawerOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [legalOpen, setLegalOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const isTrialSchool = (activeSchool?.billing?.status || activeSchool?.status) === 'Trial';
   const menuRef = useRef(null);
   const notifRef = useRef(null);
   const desktopBellRef = useRef(null);
@@ -388,11 +395,40 @@ export function AppShell({ children }) {
                   </div>
 
                   <div className="pt-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant">
-                    {(role === 'school_admin' || role === 'admin') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setPasswordModalOpen(true);
+                      }}
+                      className="w-full text-left px-gutter-md py-gutter-sm flex items-center gap-gutter-sm hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high font-body text-body-md cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        lock_reset
+                      </span>
+                      <span>Change password</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setLegalOpen(true);
+                      }}
+                      className="w-full text-left px-gutter-md py-gutter-sm flex items-center gap-gutter-sm hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high font-body text-body-sm text-light-on-surface-variant cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        policy
+                      </span>
+                      <span>Privacy &amp; terms</span>
+                    </button>
+
+                    {isTrialSchool && (role === 'school_admin' || role === 'admin') && (
                       <button
                         type="button"
                         onClick={() => {
                           setMenuOpen(false);
+                          setResetConfirmText('');
                           setResetModalOpen(true);
                         }}
                         className="w-full text-left px-gutter-md py-gutter-sm flex items-center gap-gutter-sm hover:bg-light-error-container/40 font-body text-body-sm text-light-error dark:text-dark-error cursor-pointer"
@@ -400,7 +436,7 @@ export function AppShell({ children }) {
                         <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                           restart_alt
                         </span>
-                        <span>Reset school snapshot</span>
+                        <span>Reset trial snapshot</span>
                       </button>
                     )}
 
@@ -671,6 +707,26 @@ export function AppShell({ children }) {
                         type="button"
                         onClick={() => {
                           setNotifOpen(false);
+                          setPasswordModalOpen(true);
+                        }}
+                        className="text-left font-body text-label-md text-light-on-surface py-1"
+                      >
+                        Change password
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifOpen(false);
+                          setLegalOpen(true);
+                        }}
+                        className="text-left font-body text-label-md text-light-on-surface-variant py-1"
+                      >
+                        Privacy &amp; terms
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifOpen(false);
                           logout();
                         }}
                         className="text-left font-body text-label-md text-light-primary dark:text-dark-primary py-1"
@@ -697,14 +753,14 @@ export function AppShell({ children }) {
       {/* Mobile Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-20 bg-light-surface-container-lowest dark:bg-dark-surface-container border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-xs sm:px-gutter-sm pt-gutter-xs safe-bottom grid grid-cols-4 gap-gutter-xs"
+        className="md:hidden fixed bottom-0 inset-x-0 z-20 bg-light-surface-container-lowest dark:bg-dark-surface-container border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-xs sm:px-gutter-sm pt-gutter-xs safe-bottom grid grid-cols-5 gap-1"
       >
         {(role === 'parent'
           ? [
               { id: 'overview', label: 'Portal', icon: 'home' },
               { id: 'care', label: 'Pickup', icon: 'directions_bus' },
               { id: 'fees', label: 'Fees', icon: 'payments' },
-              { id: 'timetable', label: 'Schedule', icon: 'calendar_month' },
+              { id: 'messages', label: 'Messages', icon: 'chat' },
             ]
           : role === 'student'
             ? [
@@ -730,15 +786,15 @@ export function AppShell({ children }) {
                 : role === 'school_admin'
                   ? [
                       { id: 'overview', label: 'Admin', icon: 'admin_panel_settings' },
-                      { id: 'settings', label: 'Setup', icon: 'tune' },
-                      { id: 'care', label: 'Gate', icon: 'directions_bus' },
                       { id: 'students', label: 'Directory', icon: 'groups' },
+                      { id: 'fees', label: 'Fees', icon: 'payments' },
+                      { id: 'messages', label: 'Messages', icon: 'chat' },
                     ]
                   : [
                       { id: 'overview', label: 'Home', icon: 'home' },
                       { id: 'students', label: 'Students', icon: 'groups' },
-                      { id: 'timetable', label: 'Schedule', icon: 'calendar_month' },
                       { id: 'fees', label: 'Fees', icon: 'payments' },
+                      { id: 'messages', label: 'Messages', icon: 'chat' },
                     ]
         ).map((tab) => {
           const active = isNavActive(tab.id);
@@ -747,7 +803,10 @@ export function AppShell({ children }) {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setView(tab.id)}
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setView(tab.id);
+              }}
               aria-current={active ? 'page' : undefined}
               className={`relative flex flex-col items-center justify-center min-w-0 py-1.5 px-1 rounded-full transition-colors duration-state-change ${
                 active
@@ -763,20 +822,173 @@ export function AppShell({ children }) {
                 {tab.icon}
               </span>
               {badge > 0 && (
-                <span className="absolute top-0.5 right-3 min-w-[16px] h-[16px] px-1 rounded-full bg-light-secondary text-light-on-secondary font-mono text-[10px] leading-none flex items-center justify-center tabular-nums">
+                <span className="absolute top-0.5 right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-light-secondary text-light-on-secondary font-mono text-[10px] leading-none flex items-center justify-center tabular-nums">
                   {badge > 9 ? '9+' : badge}
                 </span>
               )}
-              <span className="font-body text-[11px] sm:text-label-md leading-tight truncate max-w-full">
+              <span className="font-body text-[11px] leading-tight truncate max-w-full">
                 {tab.label}
               </span>
             </button>
           );
         })}
+        <button
+          type="button"
+          aria-label="More navigation options"
+          aria-expanded={mobileMoreOpen}
+          onClick={() => setMobileMoreOpen((o) => !o)}
+          className={`relative flex flex-col items-center justify-center min-w-0 py-1.5 px-1 rounded-full transition-colors duration-state-change ${
+            mobileMoreOpen
+              ? 'bg-light-surface-variant dark:bg-dark-surface-variant text-light-primary dark:text-dark-primary'
+              : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+          }`}
+        >
+          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+            {mobileMoreOpen ? 'close' : 'apps'}
+          </span>
+          <span className="font-body text-[11px] leading-tight truncate max-w-full">
+            More
+          </span>
+        </button>
       </nav>
 
-      {/* In-app Reset School Snapshot Confirmation Modal (no window.confirm) */}
-      {resetModalOpen && (
+      {/* Mobile "More" Bottom Sheet Drawer */}
+      {mobileMoreOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="More workspace screens"
+          className="md:hidden fixed inset-0 z-30 bg-black/40 flex items-end"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            className="w-full bg-light-surface-container-lowest dark:bg-dark-surface-container rounded-t-2xl border-t border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg pb-24 flex flex-col gap-gutter-md shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <p className="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface">
+                More sections
+              </p>
+              <button
+                type="button"
+                aria-label="Close menu"
+                onClick={() => setMobileMoreOpen(false)}
+                className="w-8 h-8 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high flex items-center justify-center"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  close
+                </span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-gutter-sm">
+              {[
+                { id: 'messages', label: 'Messages', icon: 'chat', badge: unreadMessagesCount, show: true },
+                { id: 'timetable', label: 'Timetable', icon: 'calendar_month', show: true },
+                {
+                  id: 'attendance-roll',
+                  label: 'Morning Roll',
+                  icon: 'fact_check',
+                  show: role === 'school_admin' || role === 'admin' || role === 'faculty',
+                },
+                {
+                  id: 'gradebook',
+                  label: role === 'student' || role === 'parent' ? 'Report Card' : 'Gradebook',
+                  icon: 'school',
+                  show: role !== 'finance',
+                },
+                {
+                  id: 'care',
+                  label: 'Gate & Care',
+                  icon: 'health_and_safety',
+                  show: true,
+                },
+                {
+                  id: 'accounting',
+                  label: 'Accounting',
+                  icon: 'account_balance',
+                  show: accountingModuleActive && (role === 'school_admin' || role === 'admin' || role === 'finance'),
+                },
+                {
+                  id: 'transport',
+                  label: 'Transport',
+                  icon: 'directions_bus',
+                  show: transportModuleActive,
+                },
+                {
+                  id: 'settings',
+                  label: 'Setup',
+                  icon: 'tune',
+                  show: role === 'school_admin' || role === 'admin',
+                },
+              ]
+                .filter((item) => item.show)
+                .map((item) => {
+                  const active = isNavActive(item.id);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setView(item.id);
+                        setMobileMoreOpen(false);
+                      }}
+                      className={`relative flex flex-col items-center justify-center gap-1 p-gutter-sm rounded-xl border transition-colors ${
+                        active
+                          ? 'bg-light-primary text-light-on-primary border-transparent'
+                          : 'bg-light-surface-container-low dark:bg-dark-surface-container-high border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                        {item.icon}
+                      </span>
+                      {item.badge > 0 && (
+                        <span className="absolute top-1.5 right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-light-secondary text-light-on-secondary font-mono text-[10px] leading-none flex items-center justify-center tabular-nums">
+                          {item.badge > 9 ? '9+' : item.badge}
+                        </span>
+                      )}
+                      <span className="font-body text-[11px] leading-tight text-center">
+                        {item.label}
+                      </span>
+                    </button>
+                  );
+                })}
+            </div>
+
+            <div className="flex items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setPasswordModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-full border border-light-outline-variant font-body text-label-md text-light-on-surface dark:text-dark-on-surface"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  lock_reset
+                </span>
+                <span>Password</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setLegalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-full border border-light-outline-variant font-body text-label-md text-light-on-surface-variant"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  policy
+                </span>
+                <span>Privacy &amp; terms</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-app Reset Trial Snapshot Confirmation Modal (Trial schools only + typed confirm) */}
+      {isTrialSchool && resetModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
@@ -799,13 +1011,25 @@ export function AppShell({ children }) {
                   id="reset-snapshot-title"
                   className="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface"
                 >
-                  Reset {activeSchool?.shortName || 'school'} snapshot?
+                  Reset {activeSchool?.shortName || 'trial'} snapshot?
                 </h2>
                 <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  This replaces all students, attendance rolls, attendance history, gradebook marks, fee challans, notices, and leave requests for this school with the initial sample snapshot. This action cannot be undone.
+                  This replaces all students, attendance rolls, gradebook marks, fee challans, notices, and leave requests for this trial school with the initial sample snapshot. This action cannot be undone.
                 </p>
               </div>
             </div>
+            <label className="flex flex-col gap-1">
+              <span className="font-body text-body-sm text-light-on-surface-variant">
+                Type <strong>{activeSchool?.shortName || activeSchool?.name}</strong> to confirm:
+              </span>
+              <input
+                type="text"
+                value={resetConfirmText}
+                onChange={(e) => setResetConfirmText(e.target.value)}
+                placeholder={activeSchool?.shortName || activeSchool?.name || ''}
+                className="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-xs font-body text-body-md"
+              />
+            </label>
             <div className="flex items-center justify-end gap-gutter-sm pt-gutter-xs">
               <button
                 type="button"
@@ -816,12 +1040,20 @@ export function AppShell({ children }) {
               </button>
               <button
                 type="button"
-                disabled={isMutating}
+                disabled={
+                  isMutating ||
+                  ![
+                    String(activeSchool?.shortName || '').trim().toLowerCase(),
+                    String(activeSchool?.name || '').trim().toLowerCase(),
+                  ]
+                    .filter(Boolean)
+                    .includes(resetConfirmText.trim().toLowerCase())
+                }
                 onClick={() => {
-                  resetDemoData();
+                  resetDemoData(resetConfirmText.trim());
                   setResetModalOpen(false);
                 }}
-                className="px-gutter-lg py-gutter-xs rounded-full bg-light-error text-light-on-error font-body text-label-md cursor-pointer disabled:opacity-60"
+                className="px-gutter-lg py-gutter-xs rounded-full bg-light-error text-light-on-error font-body text-label-md cursor-pointer disabled:opacity-50"
               >
                 Confirm reset
               </button>
@@ -829,6 +1061,15 @@ export function AppShell({ children }) {
           </div>
         </div>
       )}
+
+      <ChangePasswordModal
+        open={passwordModalOpen}
+        onClose={() => setPasswordModalOpen(false)}
+      />
+      <LegalPoliciesModal
+        open={legalOpen}
+        onClose={() => setLegalOpen(false)}
+      />
     </div>
   );
 }

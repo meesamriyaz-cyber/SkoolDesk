@@ -1261,6 +1261,21 @@ export function CampusProvider({ children }) {
     return finishSchoolLogin(res);
   };
 
+  const changeMyPassword = async ({ currentPassword, newPassword }) => {
+    requireOnlineGuard('Changing your password');
+    const res = await apiRequest('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    if (res?.token) {
+      tokenRef.current = res.token;
+    }
+    if (res?.user) {
+      setCurrentUser(res.user);
+    }
+    return res;
+  };
+
   const logout = useCallback(() => {
     const savedPending = pendingCount;
     tokenRef.current = '';
@@ -2608,16 +2623,19 @@ export function CampusProvider({ children }) {
   );
 
   const resetDemoMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (confirmSchoolName = '') => {
       requireOnlineGuard('Resetting school snapshot');
-      return apiRequest('/api/workspace/reset', { method: 'POST' });
+      return apiRequest('/api/workspace/reset', {
+        method: 'POST',
+        body: JSON.stringify({ confirmSchoolName }),
+      });
     },
     onSuccess: (nextSnap) => {
       syncSnapshotCaches(nextSnap);
       showToast(`${nextSnap.school?.shortName} workspace restored to initial Term II snapshot.`);
     },
     onError: (err) =>
-      showToast(err.message || 'Only School Admin or Principal can reset school workspace.'),
+      showToast(err.message || 'Only Trial School Admin or Principal can reset a trial workspace.'),
   });
 
   const authStatus = authStatusQuery.data || {
@@ -2740,6 +2758,7 @@ export function CampusProvider({ children }) {
         lookupAccountEmail,
         loginWithCredentials,
         activateAccount,
+        changeMyPassword,
         logout,
         onboardCustomerSchool: (payload) => onboardCustomerSchoolMutation.mutateAsync(payload),
         updateCustomerSchool: (payload) => updateCustomerSchoolMutation.mutateAsync(payload),
@@ -2824,7 +2843,7 @@ export function CampusProvider({ children }) {
         payParentLabFee: (studentId) => payParentLabFeeMutation.mutate(studentId),
         signParentSlip: (studentId) => signParentSlipMutation.mutate(studentId),
         toggleDarkMode: () => setDarkMode((d) => !d),
-        resetDemoData: () => resetDemoMutation.mutate(),
+        resetDemoData: (confirmSchoolName) => resetDemoMutation.mutate(confirmSchoolName),
         isOnline,
         isSyncing,
         syncVersion,

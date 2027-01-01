@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useCampus } from '../context/CampusContext';
 import { formatShortDateLabel } from '../utils/dates';
+import { OfficialDocumentsModal } from './OfficialDocumentsModal';
 
 export function StudentProfileView() {
   const {
@@ -32,6 +33,7 @@ export function StudentProfileView() {
   const [openingChat, setOpeningChat] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
+  const [docsOpen, setDocsOpen] = useState(false);
   const [editDraft, setEditDraft] = useState({});
 
   if (!student) {
@@ -159,61 +161,76 @@ export function StudentProfileView() {
           </span>
         </button>
 
-        {canAdvise && (
-          <div className="flex items-center gap-gutter-sm flex-wrap">
-            <button
-              type="button"
-              onClick={openEditForm}
-              className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
-            >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                {editOpen ? 'close' : 'edit'}
-              </span>
-              <span className="font-body text-label-lg">{editOpen ? 'Close edit' : 'Edit student'}</span>
-            </button>
+        <div className="flex items-center gap-gutter-sm flex-wrap">
+          <button
+            type="button"
+            onClick={() => setDocsOpen(true)}
+            className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
+          >
+            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              badge
+            </span>
+            <span className="font-body text-label-lg">
+              {canWithdraw ? 'Certificates & ID' : 'ID & Admit Card'}
+            </span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setEditOpen(false);
-                setNoteOpen((o) => !o);
-              }}
-              className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
-            >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                edit_note
-              </span>
-              <span className="font-body text-label-lg">Add advisor note</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={openingChat}
-              onClick={handleMessageGuardian}
-              className="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:bg-light-primary-container cursor-pointer disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
-            >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                chat
-              </span>
-              <span className="font-body text-label-lg">
-                {openingChat ? 'Opening chat…' : 'Message guardians'}
-              </span>
-            </button>
-
-            {canWithdraw && (
+          {canAdvise && (
+            <>
               <button
                 type="button"
-                onClick={() => setWithdrawModalOpen(true)}
-                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full border border-light-error/40 text-light-error hover:bg-light-error-container cursor-pointer font-body text-label-md"
+                onClick={openEditForm}
+                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
               >
                 <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  person_remove
+                  {editOpen ? 'close' : 'edit'}
                 </span>
-                <span>Withdraw</span>
+                <span className="font-body text-label-lg">{editOpen ? 'Close edit' : 'Edit student'}</span>
               </button>
-            )}
-          </div>
-        )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEditOpen(false);
+                  setNoteOpen((o) => !o);
+                }}
+                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  edit_note
+                </span>
+                <span className="font-body text-label-lg">Add advisor note</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={openingChat}
+                onClick={handleMessageGuardian}
+                className="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:bg-light-primary-container cursor-pointer disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  chat
+                </span>
+                <span className="font-body text-label-lg">
+                  {openingChat ? 'Opening chat…' : 'Message guardians'}
+                </span>
+              </button>
+
+              {canWithdraw && (
+                <button
+                  type="button"
+                  onClick={() => setWithdrawModalOpen(true)}
+                  className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full border border-light-error/40 text-light-error hover:bg-light-error-container cursor-pointer font-body text-label-md"
+                >
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    person_remove
+                  </span>
+                  <span>Withdraw</span>
+                </button>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {/* Mobile Back & Action Bar */}
@@ -228,35 +245,44 @@ export function StudentProfileView() {
           </span>
           <span>{isViewer ? 'Home' : 'Students'}</span>
         </button>
-        {canAdvise && (
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={openEditForm}
-              className="px-gutter-sm py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-body text-label-md"
-            >
-              {editOpen ? 'Close' : 'Edit'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEditOpen(false);
-                setNoteOpen((o) => !o);
-              }}
-              className="px-gutter-sm py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-body text-label-md"
-            >
-              Note
-            </button>
-            <button
-              type="button"
-              disabled={openingChat}
-              onClick={handleMessageGuardian}
-              className="px-gutter-sm py-1 rounded-full bg-light-primary text-light-on-primary font-body text-label-md"
-            >
-              Message
-            </button>
-          </div>
-        )}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setDocsOpen(true)}
+            className="px-gutter-sm py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-body text-label-md"
+          >
+            {canWithdraw ? 'Docs' : 'ID Card'}
+          </button>
+          {canAdvise && (
+            <>
+              <button
+                type="button"
+                onClick={openEditForm}
+                className="px-gutter-sm py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-body text-label-md"
+              >
+                {editOpen ? 'Close' : 'Edit'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditOpen(false);
+                  setNoteOpen((o) => !o);
+                }}
+                className="px-gutter-sm py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-body text-label-md"
+              >
+                Note
+              </button>
+              <button
+                type="button"
+                disabled={openingChat}
+                onClick={handleMessageGuardian}
+                className="px-gutter-sm py-1 rounded-full bg-light-primary text-light-on-primary font-body text-label-md"
+              >
+                Message
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Inline Student Edit Form */}
@@ -774,6 +800,14 @@ export function StudentProfileView() {
           </div>
         </div>
       )}
+      <OfficialDocumentsModal
+        open={docsOpen}
+        onClose={() => setDocsOpen(false)}
+        school={activeSchool}
+        student={student}
+        initialDoc={canWithdraw ? 'bonafide' : 'idcard'}
+        role={role}
+      />
     </main>
   );
 }

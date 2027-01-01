@@ -25,6 +25,8 @@ export function CampusSettingsView() {
     darkMode,
     toggleDarkMode,
     setView,
+    apiRequest,
+    showToast,
   } = useCampus();
 
   const buildDraft = (s, school) => ({
@@ -50,6 +52,34 @@ export function CampusSettingsView() {
 
   const [draft, setDraft] = useState(() => buildDraft(settings, activeSchool));
   const [savedBanner, setSavedBanner] = useState(false);
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
+
+  const handleDownloadBackup = async () => {
+    setDownloadingBackup(true);
+    try {
+      const backup = await apiRequest('/api/workspace/backup');
+      const safeSlug = String(activeSchool?.id || 'school').replace(/[^a-z0-9-]/gi, '-').toLowerCase();
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${safeSlug}-backup-${dateStamp}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      if (showToast) {
+        showToast('School backup downloaded (passwords and secrets excluded).');
+      }
+    } catch (err) {
+      if (showToast) {
+        showToast(err?.message || 'Unable to download backup.');
+      }
+    } finally {
+      setDownloadingBackup(false);
+    }
+  };
 
   useEffect(() => {
     setDraft(buildDraft(settings, activeSchool));
@@ -691,6 +721,38 @@ export function CampusSettingsView() {
                   </div>
                 ))}
               </div>
+            </section>
+          )}
+
+          {(isSchoolAdmin || role === 'admin') && (
+            <section
+              aria-label="School backup and export"
+              className="bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-sm"
+            >
+              <div className="flex items-start justify-between gap-gutter-sm">
+                <div>
+                  <h2 className="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface">
+                    School data backup
+                  </h2>
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    Download a complete JSON snapshot of students, staff profiles, attendance, gradebook, fee challans, circulars, and leave records. Passwords and secrets are automatically excluded.
+                  </p>
+                </div>
+                <span className="material-symbols-outlined text-[24px] text-light-primary shrink-0" aria-hidden="true">
+                  cloud_download
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={downloadingBackup}
+                onClick={handleDownloadBackup}
+                className="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:bg-light-primary-container font-body text-label-lg cursor-pointer disabled:opacity-60"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  download
+                </span>
+                <span>{downloadingBackup ? 'Preparing backup…' : 'Download school backup (JSON)'}</span>
+              </button>
             </section>
           )}
         </aside>
