@@ -14,6 +14,7 @@ import {
 } from '../data/moduleCatalog';
 import { useCampus } from '../context/CampusContext';
 import { SchoolLogo } from './SchoolLogo';
+import { ClassSectionsPanel } from './ClassSectionsPanel';
 
 export function CampusSettingsView() {
   const {
@@ -558,6 +559,8 @@ export function CampusSettingsView() {
               </div>
             </div>
           </section>
+
+          {(isSchoolAdmin || role === 'admin') && <ClassSectionsPanel />}
         </div>
 
         {/* Isolated Customer School Plan, Branding & Role Security Aside */}

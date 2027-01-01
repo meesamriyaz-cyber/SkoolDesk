@@ -3,6 +3,7 @@ import { useCampus } from '../context/CampusContext';
 import { downloadSafeCsv } from '../utils/csv';
 import { ACADEMIC_IMPORT_KEYS } from '../utils/importSchemas';
 import { BulkImportModal } from './BulkImportModal';
+import { MultiExamMarksPanel } from './MultiExamMarksPanel';
 
 export function GradebookView() {
   const {
@@ -21,13 +22,20 @@ export function GradebookView() {
 
   const isViewer = role === 'student' || role === 'parent';
   const isFaculty = role === 'faculty';
-  const assignedSections = Array.isArray(currentUser?.assignedSections)
-    ? currentUser.assignedSections.filter((sec) => sec === '10b' || sec === '11a')
-    : [];
-  const allSections = [
+  const defaultSections = [
     { key: '10b', label: 'Class X-B · Core Sciences' },
     { key: '11a', label: 'Class XI-A · Senior Track' },
   ];
+  const allSections =
+    Array.isArray(activeSchool?.classSections) && activeSchool.classSections.length > 0
+      ? activeSchool.classSections.map((sec) => ({
+          key: sec.key,
+          label: sec.track ? `${sec.label} · ${sec.track}` : sec.label,
+        }))
+      : defaultSections;
+  const assignedSections = Array.isArray(currentUser?.assignedSections)
+    ? currentUser.assignedSections.filter((sec) => allSections.some((s) => s.key === sec))
+    : [];
   const allowedSections = isFaculty
     ? allSections.filter((sec) => assignedSections.includes(sec.key))
     : allSections;
@@ -41,6 +49,7 @@ export function GradebookView() {
       : allowedSections[0]?.key || '';
 
   const [section, setSection] = useState(initialSection);
+  const [gradebookTab, setGradebookTab] = useState('term');
   const [remarkDrafts, setRemarkDrafts] = useState({});
   const [importOpen, setImportOpen] = useState(false);
   const viewerRows = [...(gradebook['10b'] || []), ...(gradebook['11a'] || [])];
@@ -230,7 +239,40 @@ export function GradebookView() {
         </article>
       </section>
 
-      {/* Gradebook Data Table */}
+      {/* Mode Switcher: Classic Term Sheet vs Subject-Wise Multi-Exam Marks */}
+      <div className="no-print flex flex-wrap items-center gap-gutter-xs" role="tablist" aria-label="Gradebook mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={gradebookTab === 'term'}
+          onClick={() => setGradebookTab('term')}
+          className={`px-gutter-lg py-gutter-xs rounded-full font-body text-label-md cursor-pointer transition-colors ${
+            gradebookTab === 'term'
+              ? 'bg-light-primary text-light-on-primary'
+              : 'bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant text-light-on-surface-variant'
+          }`}
+        >
+          Term Sheet
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={gradebookTab === 'exams'}
+          onClick={() => setGradebookTab('exams')}
+          className={`px-gutter-lg py-gutter-xs rounded-full font-body text-label-md cursor-pointer transition-colors ${
+            gradebookTab === 'exams'
+              ? 'bg-light-primary text-light-on-primary'
+              : 'bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant text-light-on-surface-variant'
+          }`}
+        >
+          Multi-Exam Subject Marks
+        </button>
+      </div>
+
+      {gradebookTab === 'exams' ? (
+        <MultiExamMarksPanel />
+      ) : (
+      /* Gradebook Data Table */
       <section
         aria-label="Student gradebook"
         className="print-surface bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant rounded-lg overflow-hidden"
@@ -552,6 +594,7 @@ export function GradebookView() {
           </>
         )}
       </section>
+      )}
 
       <BulkImportModal
         open={importOpen}

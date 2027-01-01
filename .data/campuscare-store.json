@@ -899,7 +899,20 @@
       ],
       "advisorNotes": [],
       "excursionFeePaid": false,
-      "excursionFeePaidAt": ""
+      "excursionFeePaidAt": "",
+      "examRecords": [],
+      "archived": false,
+      "academicStatus": "active",
+      "alumniBatchYear": "2027",
+      "promotionHistory": [
+        {
+          "mode": "graduate",
+          "fromGrade": "X-B",
+          "toGrade": "Alumni 2027",
+          "actorName": "Test Admin",
+          "at": "2027-01-01T10:48:29.744Z"
+        }
+      ]
     },
     {
       "schoolId": "chinar-valley-rajbagh",

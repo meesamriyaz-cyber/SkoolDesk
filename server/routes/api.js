@@ -20,6 +20,7 @@ import {
   addStudentNoteInDb,
   bulkImportEntitiesInDb,
   cleanString,
+  countRecipientsForAudienceInDb,
   createAssignmentInDb,
   createBulkInvoicesInDb,
   createCustomerSchoolInDb,
@@ -37,11 +38,13 @@ import {
   deleteLeaveRequestInDb,
   deleteNoticeInDb,
   deleteSchoolUserInDb,
+  deleteStudentExamRecordInDb,
   deleteStudentInDb,
   exportSchoolBackupInDb,
   findSchoolUserByEmail,
   findSchoolUserById,
   getAllowedMessageContactsInDb,
+  getAlumniArchiveInDb,
   getAssignmentByIdInDb,
   getAttendanceByDateInDb,
   getConversationMessagesInDb,
@@ -49,6 +52,7 @@ import {
   getInvoiceByIdInDb,
   getLeaveRequestByIdInDb,
   getNoticeByIdInDb,
+  getOutboundNotificationLogsInDb,
   getPlatformAuthInfo,
   getPlatformOverviewInDb,
   getSchoolAuditLogInDb,
@@ -59,18 +63,21 @@ import {
   getWorkspaceSnapshot,
   gradeAssignmentSubmissionInDb,
   listConversationsForUserInDb,
+  logOutboundNotificationInDb,
   markAllRollPresentInDb,
   markConversationReadInDb,
   markInvoicePaidInDb,
   normalizeSectionFromGrade,
   nudgeHomeroomById,
   payParentLabFeeInDb,
+  promoteOrGraduateStudentsInDb,
   publishGradebookSectionInDb,
   rejectInvoiceUtrInDb,
   remindAllInvoicesInDb,
   remindInvoiceInDb,
   resetTimetableInDb,
   resetWorkspaceInDb,
+  restoreAlumniStudentInDb,
   setSchoolUserPasswordHash,
   signParentSlipInDb,
   submitAssignmentInDb,
@@ -81,13 +88,20 @@ import {
   updateGradebookRemarkInDb,
   updateGradebookScoreInDb,
   updateRollStatusInDb,
+  updateSchoolClassSectionsInDb,
   updateSchoolUserInDb,
   updateSchoolUserStatusInDb,
   updateSettingsInDb,
   updateStudentInDb,
   updateTimetableInDb,
+  upsertStudentExamRecordInDb,
   verifyAllHomeroomsInDb,
 } from '../db.js';
+import {
+  dispatchChannelWebhook,
+  getOutboundChannelStatus,
+  SUPPORTED_CHANNELS,
+} from '../notifications.js';
 import {
   disconnectSchoolSockets,
   disconnectUserSockets,
@@ -2200,6 +2214,211 @@ router.post(
       resource: IMPORT_WS_RESOURCE[check.entity] || 'all',
     });
     return res.json(result);
+  })
+);
+
+// ==========================================
+// Pack 3: Enterprise Academic Pack Routes
+// ==========================================
+
+router.put(
+  '/settings/sections',
+  requireAuth,
+  requireSchoolTenant,
+  requireRoles('school_admin', 'admin'),
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const rawSections = Array.isArray(req.body?.classSections) ? req.body.classSections : [];
+    const classSections = await updateSchoolClassSectionsInDb(req.auth.schoolId, rawSections);
+    emitToSchool(req.auth.schoolId, { type: 'workspace:updated', resource: 'settings' });
+    res.json({ ok: true, classSections });
+  })
+);
+
+router.post(
+  '/gradebook/exams',
+  requireAuth,
+  requireSchoolTenant,
+  requireRoles('school_admin', 'admin', 'faculty'),
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const studentId = cleanString(req.body?.studentId, 60);
+    if (!studentId) {
+      return res.status(400).json({ error: 'studentId is required.' });
+    }
+    const result = await upsertStudentExamRecordInDb(req.auth.schoolId, studentId, req.body || {});
+    if (result.error) {
+      return res.status(result.code || 400).json({ error: result.error });
+    }
+    emitToSchool(req.auth.schoolId, { type: 'workspace:updated', resource: 'students' });
+    res.json(result);
+  })
+);
+
+router.delete(
+  '/gradebook/exams/:studentId/:recordId',
+  requireAuth,
+  requireSchoolTenant,
+  requireRoles('school_admin', 'admin', 'faculty'),
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const result = await deleteStudentExamRecordInDb(
+      req.auth.schoolId,
+      req.params.studentId,
+      req.params.recordId
+    );
+    if (result.error) {
+      return res.status(result.code || 400).json({ error: result.error });
+    }
+    emitToSchool(req.auth.schoolId, { type: 'workspace:updated', resource: 'students' });
+    res.json(result);
+  })
+);
+
+router.post(
+  '/academic/promote',
+  requireAuth,
+  requireSchoolTenant,
+  requireRoles('school_admin', 'admin'),
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const auth = getEffectiveAuth(req);
+    const result = await promoteOrGraduateStudentsInDb(req.auth.schoolId, {
+      mode: req.body?.mode,
+      studentIds: req.body?.studentIds,
+      targetGrade: req.body?.targetGrade,
+      batchYear: req.body?.batchYear,
+      newTermName: req.body?.newTermName,
+      actorName: auth.name || auth.role || 'School Admin',
+    });
+    if (result.error) {
+      return res.status(result.code || 400).json({ error: result.error });
+    }
+    emitToSchool(req.auth.schoolId, { type: 'workspace:updated', resource: 'students' });
+    res.json(result);
+  })
+);
+
+router.get(
+  '/academic/alumni',
+  requireAuth,
+  requireSchoolTenant,
+  requireRoles('school_admin', 'admin'),
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const alumni = await getAlumniArchiveInDb(req.auth.schoolId);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ alumni });
+  })
+);
+
+router.post(
+  '/academic/alumni/:studentId/restore',
+  requireAuth,
+  requireSchoolTenant,
+  requireRoles('school_admin', 'admin'),
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const result = await restoreAlumniStudentInDb(req.auth.schoolId, req.params.studentId);
+    if (result.error) {
+      return res.status(result.code || 400).json({ error: result.error });
+    }
+    emitToSchool(req.auth.schoolId, { type: 'workspace:updated', resource: 'students' });
+    res.json(result);
+  })
+);
+
+router.get(
+  '/notifications/status',
+  requireAuth,
+  requireSchoolTenant,
+  requireRoles('school_admin', 'admin'),
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ channels: getOutboundChannelStatus() });
+  })
+);
+
+router.get(
+  '/notifications/logs',
+  requireAuth,
+  requireSchoolTenant,
+  requireRoles('school_admin', 'admin'),
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const limit = Number(req.query?.limit) || 60;
+    const logs = await getOutboundNotificationLogsInDb(req.auth.schoolId, limit);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ logs });
+  })
+);
+
+router.post(
+  '/notifications/send',
+  requireAuth,
+  requireSchoolTenant,
+  requireRoles('school_admin', 'admin'),
+  asyncHandler(rejectSuspendedSchool),
+  asyncHandler(async (req, res) => {
+    const auth = getEffectiveAuth(req);
+    const title = cleanString(req.body?.title, 120);
+    const body = cleanString(req.body?.body, 600);
+    const audience = ['all', 'parents', 'students', 'staff'].includes(req.body?.audience)
+      ? req.body.audience
+      : 'all';
+    const rawChannels = Array.isArray(req.body?.channels) ? req.body.channels : ['in_app'];
+    const channels = Array.from(
+      new Set(rawChannels.filter((c) => SUPPORTED_CHANNELS.includes(c)))
+    );
+
+    if (!title || !body) {
+      return res.status(400).json({ error: 'Notification title and message body are required.' });
+    }
+    if (channels.length === 0) {
+      return res.status(400).json({ error: 'Select at least one valid channel.' });
+    }
+
+    const recipientCount = await countRecipientsForAudienceInDb(req.auth.schoolId, audience);
+
+    if (channels.includes('in_app')) {
+      await createNoticeInDb(req.auth.schoolId, {
+        title,
+        body,
+        audience,
+        section: 'all',
+        priority: 'Normal',
+        authorId: auth.userId || '',
+        authorName: auth.name || 'School Admin',
+        authorRole: auth.role,
+      });
+      emitToSchool(req.auth.schoolId, { type: 'workspace:updated', resource: 'notices' });
+    }
+
+    const results = [];
+    for (const channel of channels) {
+      const outcome = await dispatchChannelWebhook({
+        channel,
+        schoolId: req.auth.schoolId,
+        title,
+        body,
+        audience,
+        recipientCount,
+      });
+      const logged = await logOutboundNotificationInDb(req.auth.schoolId, {
+        channel,
+        audience,
+        title,
+        body,
+        recipientCount,
+        status: outcome.status,
+        providerMessage: outcome.providerMessage,
+        createdBy: auth.name || auth.role || 'School Admin',
+      });
+      results.push(logged);
+    }
+
+    res.json({ ok: true, recipientCount, results });
   })
 );
 

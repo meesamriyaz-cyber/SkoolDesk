@@ -11,6 +11,7 @@ import {
   LeaveRequestModel,
   MessageModel,
   NoticeModel,
+  NotificationLogModel,
   RollStudentModel,
   SchoolModel,
   SchoolUserModel,
@@ -2272,7 +2273,7 @@ export async function getWorkspaceSnapshot(schoolId, auth = null) {
     ] = await Promise.all([
       SchoolModel.findOne({ id: safeId }).lean(),
       TriageItemModel.find({ schoolId: safeId }).lean(),
-      StudentModel.find({ schoolId: safeId }).sort({ createdAt: -1 }).lean(),
+      StudentModel.find({ schoolId: safeId, archived: { $ne: true } }).sort({ createdAt: -1 }).lean(),
       RollStudentModel.find({ schoolId: safeId }).sort({ id: 1 }).lean(),
       GradebookEntryModel.find({ schoolId: safeId }).lean(),
       FeeInvoiceModel.find({ schoolId: safeId }).sort({ createdAt: -1 }).lean(),
@@ -2313,7 +2314,7 @@ export async function getWorkspaceSnapshot(schoolId, auth = null) {
   if (!schoolDoc) return null;
 
   const triageItems = localState.triageItems.filter((t) => t.schoolId === safeId);
-  const students = localState.students.filter((s) => s.schoolId === safeId);
+  const students = localState.students.filter((s) => s.schoolId === safeId && !s.archived);
   const rollStudents = localState.rollStudents.filter((r) => r.schoolId === safeId);
   const gradeRows = localState.gradebookEntries.filter((g) => g.schoolId === safeId);
   const invoices = localState.invoices.filter((i) => i.schoolId === safeId);
@@ -6624,6 +6625,388 @@ export async function exportSchoolBackupInDb(schoolId) {
     },
   };
 }
+
+// ==========================================
+// Pack 3: Enterprise Academic Pack Helpers
+// ==========================================
+
+export const DEFAULT_CLASS_SECTIONS = [
+  { key: '10b', label: 'Class X-B', track: 'Core Sciences', capacity: 40, sortOrder: 1 },
+  { key: '11a', label: 'Class XI-A', track: 'Senior Track', capacity: 40, sortOrder: 2 },
+];
+
+function slugifySectionKey(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/^class\s+/i, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24);
+}
+
+export function normalizeSchoolClassSections(rawSections) {
+  if (!Array.isArray(rawSections) || rawSections.length === 0) {
+    return DEFAULT_CLASS_SECTIONS.map((s) => ({ ...s }));
+  }
+  const seen = new Set();
+  const normalized = [];
+  for (let i = 0; i < rawSections.length && normalized.length < 40; i += 1) {
+    const item = rawSections[i];
+    if (!item || typeof item !== 'object') continue;
+    const label = cleanString(item.label || item.name || '', 48);
+    if (!label) continue;
+    const key = slugifySectionKey(item.key || label) || `sec-${i + 1}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    normalized.push({
+      key,
+      label,
+      track: cleanString(item.track || 'General', 40),
+      capacity: Math.max(1, Math.min(200, Math.round(Number(item.capacity) || 40))),
+      classTeacher: cleanString(item.classTeacher || '', 60),
+      sortOrder: i + 1,
+    });
+  }
+  return normalized.length > 0 ? normalized : DEFAULT_CLASS_SECTIONS.map((s) => ({ ...s }));
+}
+
+export async function updateSchoolClassSectionsInDb(schoolId, rawSections) {
+  const safeSchoolId = cleanString(schoolId, 60);
+  const classSections = normalizeSchoolClassSections(rawSections);
+  if (dbMode === 'mongodb') {
+    await SchoolModel.updateOne({ id: safeSchoolId }, { $set: { classSections } });
+  } else {
+    const idx = localState.schools.findIndex((s) => s.id === safeSchoolId);
+    if (idx !== -1) {
+      localState.schools[idx] = { ...localState.schools[idx], classSections };
+      persistLocalStore();
+    }
+  }
+  return classSections;
+}
+
+export async function upsertStudentExamRecordInDb(schoolId, studentId, input = {}) {
+  const safeSchoolId = cleanString(schoolId, 60);
+  const safeStudentId = cleanString(studentId, 60);
+  const subject = cleanString(input.subject, 60);
+  const examName = cleanString(input.examName, 60);
+  const maxMarks = Math.max(1, Math.min(500, Math.round(Number(input.maxMarks) || 100)));
+  const marksObtained = Math.max(0, Math.min(maxMarks, Number(input.marksObtained) || 0));
+  const remark = cleanString(input.remark || '', 160);
+
+  if (!subject || !examName) {
+    return { error: 'Subject and exam name are required.', code: 400 };
+  }
+
+  const percent = Math.round((marksObtained / maxMarks) * 1000) / 10;
+  const grade = computeCbseGrade(percent);
+  const recId =
+    cleanString(input.id, 60) ||
+    `ex-${examName.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 10)}-${subject.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 10)}`;
+
+  const nextRecord = {
+    id: recId,
+    subject,
+    examName,
+    marksObtained,
+    maxMarks,
+    percent,
+    grade,
+    remark,
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (dbMode === 'mongodb') {
+    const doc = await StudentModel.findOne({ schoolId: safeSchoolId, id: safeStudentId }).lean();
+    if (!doc) return { error: 'Student not found.', code: 404 };
+    const existing = Array.isArray(doc.examRecords) ? doc.examRecords : [];
+    const matchIdx = existing.findIndex(
+      (r) =>
+        r.id === recId ||
+        (String(r.subject || '').toLowerCase() === subject.toLowerCase() &&
+          String(r.examName || '').toLowerCase() === examName.toLowerCase())
+    );
+    const updatedRecords = [...existing];
+    if (matchIdx !== -1) {
+      updatedRecords[matchIdx] = { ...updatedRecords[matchIdx], ...nextRecord, id: updatedRecords[matchIdx].id || recId };
+    } else {
+      updatedRecords.push(nextRecord);
+    }
+    await StudentModel.updateOne(
+      { schoolId: safeSchoolId, id: safeStudentId },
+      { $set: { examRecords: updatedRecords } }
+    );
+    return { studentId: safeStudentId, record: nextRecord, examRecords: updatedRecords };
+  }
+
+  const sIdx = localState.students.findIndex((s) => s.schoolId === safeSchoolId && s.id === safeStudentId);
+  if (sIdx === -1) return { error: 'Student not found.', code: 404 };
+  const existing = Array.isArray(localState.students[sIdx].examRecords)
+    ? localState.students[sIdx].examRecords
+    : [];
+  const matchIdx = existing.findIndex(
+    (r) =>
+      r.id === recId ||
+      (String(r.subject || '').toLowerCase() === subject.toLowerCase() &&
+        String(r.examName || '').toLowerCase() === examName.toLowerCase())
+  );
+  const updatedRecords = [...existing];
+  if (matchIdx !== -1) {
+    updatedRecords[matchIdx] = { ...updatedRecords[matchIdx], ...nextRecord, id: updatedRecords[matchIdx].id || recId };
+  } else {
+    updatedRecords.push(nextRecord);
+  }
+  localState.students[sIdx] = { ...localState.students[sIdx], examRecords: updatedRecords };
+  persistLocalStore();
+  return { studentId: safeStudentId, record: nextRecord, examRecords: updatedRecords };
+}
+
+export async function deleteStudentExamRecordInDb(schoolId, studentId, recordId) {
+  const safeSchoolId = cleanString(schoolId, 60);
+  const safeStudentId = cleanString(studentId, 60);
+  const safeRecordId = cleanString(recordId, 60);
+
+  if (dbMode === 'mongodb') {
+    const doc = await StudentModel.findOne({ schoolId: safeSchoolId, id: safeStudentId }).lean();
+    if (!doc) return { error: 'Student not found.', code: 404 };
+    const filtered = (Array.isArray(doc.examRecords) ? doc.examRecords : []).filter((r) => r.id !== safeRecordId);
+    await StudentModel.updateOne(
+      { schoolId: safeSchoolId, id: safeStudentId },
+      { $set: { examRecords: filtered } }
+    );
+    return { ok: true, examRecords: filtered };
+  }
+
+  const sIdx = localState.students.findIndex((s) => s.schoolId === safeSchoolId && s.id === safeStudentId);
+  if (sIdx === -1) return { error: 'Student not found.', code: 404 };
+  const filtered = (Array.isArray(localState.students[sIdx].examRecords)
+    ? localState.students[sIdx].examRecords
+    : []
+  ).filter((r) => r.id !== safeRecordId);
+  localState.students[sIdx] = { ...localState.students[sIdx], examRecords: filtered };
+  persistLocalStore();
+  return { ok: true, examRecords: filtered };
+}
+
+export async function promoteOrGraduateStudentsInDb(schoolId, options = {}) {
+  const safeSchoolId = cleanString(schoolId, 60);
+  const mode = options.mode === 'graduate' ? 'graduate' : 'promote';
+  const studentIds = Array.isArray(options.studentIds)
+    ? options.studentIds.map((id) => cleanString(id, 60)).filter(Boolean)
+    : [];
+  const targetGrade = cleanString(options.targetGrade || '', 32);
+  const batchYear = cleanString(options.batchYear || String(new Date().getFullYear()), 16);
+  const newTermName = cleanString(options.newTermName || '', 80);
+  const actorName = cleanString(options.actorName || 'School Admin', 80);
+
+  if (studentIds.length === 0) {
+    return { error: 'Select at least one student.', code: 400 };
+  }
+  if (mode === 'promote' && !targetGrade) {
+    return { error: 'Target class / grade is required for promotion.', code: 400 };
+  }
+
+  const nowIso = new Date().toISOString();
+  let updatedCount = 0;
+
+  if (dbMode === 'mongodb') {
+    const docs = await StudentModel.find({
+      schoolId: safeSchoolId,
+      id: { $in: studentIds },
+      archived: { $ne: true },
+    }).lean();
+
+    for (const stu of docs) {
+      const history = Array.isArray(stu.promotionHistory) ? [...stu.promotionHistory] : [];
+      history.push({
+        mode,
+        fromGrade: stu.grade,
+        toGrade: mode === 'graduate' ? `Alumni ${batchYear}` : targetGrade,
+        actorName,
+        at: nowIso,
+      });
+      if (mode === 'graduate') {
+        await StudentModel.updateOne(
+          { schoolId: safeSchoolId, id: stu.id },
+          {
+            $set: {
+              archived: true,
+              academicStatus: 'alumni',
+              alumniBatchYear: batchYear,
+              promotionHistory: history,
+            },
+          }
+        );
+      } else {
+        await StudentModel.updateOne(
+          { schoolId: safeSchoolId, id: stu.id },
+          {
+            $set: {
+              grade: targetGrade,
+              academicStatus: 'promoted',
+              promotionHistory: history,
+            },
+          }
+        );
+      }
+      updatedCount += 1;
+    }
+
+    if (newTermName) {
+      await SchoolModel.updateOne(
+        { id: safeSchoolId },
+        { $set: { 'settings.termName': newTermName } }
+      );
+    }
+  } else {
+    for (let i = 0; i < localState.students.length; i += 1) {
+      const stu = localState.students[i];
+      if (stu.schoolId !== safeSchoolId || !studentIds.includes(stu.id) || stu.archived) continue;
+      const history = Array.isArray(stu.promotionHistory) ? [...stu.promotionHistory] : [];
+      history.push({
+        mode,
+        fromGrade: stu.grade,
+        toGrade: mode === 'graduate' ? `Alumni ${batchYear}` : targetGrade,
+        actorName,
+        at: nowIso,
+      });
+      if (mode === 'graduate') {
+        localState.students[i] = {
+          ...stu,
+          archived: true,
+          academicStatus: 'alumni',
+          alumniBatchYear: batchYear,
+          promotionHistory: history,
+        };
+      } else {
+        localState.students[i] = {
+          ...stu,
+          grade: targetGrade,
+          academicStatus: 'promoted',
+          promotionHistory: history,
+        };
+      }
+      updatedCount += 1;
+    }
+    if (newTermName) {
+      const sIdx = localState.schools.findIndex((s) => s.id === safeSchoolId);
+      if (sIdx !== -1) {
+        localState.schools[sIdx] = {
+          ...localState.schools[sIdx],
+          settings: { ...(localState.schools[sIdx].settings || {}), termName: newTermName },
+        };
+      }
+    }
+    persistLocalStore();
+  }
+
+  return { ok: true, mode, updatedCount, targetGrade, batchYear };
+}
+
+export async function getAlumniArchiveInDb(schoolId) {
+  const safeSchoolId = cleanString(schoolId, 60);
+  if (dbMode === 'mongodb') {
+    const docs = await StudentModel.find({
+      schoolId: safeSchoolId,
+      archived: true,
+    })
+      .sort({ alumniBatchYear: -1, name: 1 })
+      .lean();
+    return docs.map(stripMongoFields);
+  }
+  return (localState.students || []).filter(
+    (s) => s.schoolId === safeSchoolId && s.archived === true
+  );
+}
+
+export async function restoreAlumniStudentInDb(schoolId, studentId) {
+  const safeSchoolId = cleanString(schoolId, 60);
+  const safeStudentId = cleanString(studentId, 60);
+  if (dbMode === 'mongodb') {
+    const res = await StudentModel.updateOne(
+      { schoolId: safeSchoolId, id: safeStudentId },
+      { $set: { archived: false, academicStatus: 'active' } }
+    );
+    if (!res.matchedCount) return { error: 'Archived student not found.', code: 404 };
+    return { ok: true, studentId: safeStudentId };
+  }
+  const idx = localState.students.findIndex((s) => s.schoolId === safeSchoolId && s.id === safeStudentId);
+  if (idx === -1) return { error: 'Archived student not found.', code: 404 };
+  localState.students[idx] = {
+    ...localState.students[idx],
+    archived: false,
+    academicStatus: 'active',
+  };
+  persistLocalStore();
+  return { ok: true, studentId: safeStudentId };
+}
+
+export async function countRecipientsForAudienceInDb(schoolId, audience = 'all') {
+  const safeSchoolId = cleanString(schoolId, 60);
+  const aud = cleanString(audience || 'all', 24).toLowerCase();
+  let users = [];
+  if (dbMode === 'mongodb') {
+    users = await SchoolUserModel.find({ schoolId: safeSchoolId, status: { $ne: 'Disabled' } })
+      .select('role')
+      .lean();
+  } else {
+    users = (localState.users || []).filter(
+      (u) => u.schoolId === safeSchoolId && u.status !== 'Disabled'
+    );
+  }
+  if (aud === 'parents') return users.filter((u) => u.role === 'parent').length;
+  if (aud === 'students') return users.filter((u) => u.role === 'student').length;
+  if (aud === 'staff') {
+    return users.filter((u) => ['school_admin', 'admin', 'faculty', 'finance'].includes(u.role)).length;
+  }
+  return users.length;
+}
+
+export async function logOutboundNotificationInDb(schoolId, entry = {}) {
+  const safeSchoolId = cleanString(schoolId, 60);
+  const doc = {
+    schoolId: safeSchoolId,
+    id: `ntf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    channel: cleanString(entry.channel || 'in_app', 24),
+    audience: cleanString(entry.audience || 'all', 24),
+    title: cleanString(entry.title || '', 120),
+    body: cleanString(entry.body || '', 600),
+    recipientCount: Math.max(0, Math.round(Number(entry.recipientCount) || 0)),
+    status: ['sent', 'queued_pending_provider', 'failed'].includes(entry.status)
+      ? entry.status
+      : 'queued_pending_provider',
+    providerMessage: cleanString(entry.providerMessage || '', 240),
+    createdBy: cleanString(entry.createdBy || 'School Admin', 80),
+    createdAtIso: new Date().toISOString(),
+  };
+
+  if (dbMode === 'mongodb') {
+    await NotificationLogModel.create(doc);
+  } else {
+    if (!Array.isArray(localState.notificationLogs)) {
+      localState.notificationLogs = [];
+    }
+    localState.notificationLogs = [doc, ...localState.notificationLogs].slice(0, 500);
+    persistLocalStore();
+  }
+  return doc;
+}
+
+export async function getOutboundNotificationLogsInDb(schoolId, limit = 60) {
+  const safeSchoolId = cleanString(schoolId, 60);
+  const maxItems = Math.max(10, Math.min(200, Number(limit) || 60));
+  if (dbMode === 'mongodb') {
+    const docs = await NotificationLogModel.find({ schoolId: safeSchoolId })
+      .sort({ createdAtIso: -1 })
+      .limit(maxItems)
+      .lean();
+    return docs.map(stripMongoFields);
+  }
+  return (localState.notificationLogs || [])
+    .filter((n) => n.schoolId === safeSchoolId)
+    .slice(0, maxItems);
+}
+
 
 
 

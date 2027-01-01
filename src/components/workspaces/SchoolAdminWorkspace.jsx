@@ -14,12 +14,16 @@ import { SchoolLogo } from '../SchoolLogo';
 import { downloadSafeCsv } from '../../utils/csv';
 import { LeaveStatusBadge, NoticesFeed } from './SharedWorkflowPanels';
 import { BulkImportModal } from '../BulkImportModal';
+import { AcademicRolloverPanel } from '../AcademicRolloverPanel';
+import { OutboundNotificationsPanel } from '../OutboundNotificationsPanel';
 
 const ACCOUNT_ROLES = ['school_admin', 'admin', 'faculty', 'finance', 'student', 'parent'];
 const ADMIN_TABS = [
   { key: 'users', label: 'Users & Access' },
   { key: 'notices', label: 'Circulars & Alerts' },
+  { key: 'notifications', label: 'Outbound Alerts' },
   { key: 'leaves', label: 'Gate & Leaves' },
+  { key: 'rollover', label: 'Rollover & Alumni' },
   { key: 'audit', label: 'Activity Log' },
   { key: 'system', label: 'Automation & License' },
 ];
@@ -1237,6 +1241,12 @@ export function SchoolAdminWorkspace() {
           })()}
         </section>
       )}
+
+      {/* Tab: Outbound Notifications */}
+      {activeTab === 'notifications' && <OutboundNotificationsPanel />}
+
+      {/* Tab: Year-End Rollover & Alumni Archive */}
+      {activeTab === 'rollover' && <AcademicRolloverPanel />}
 
       {/* Tab 5: Automation & License */}
       {activeTab === 'system' && (

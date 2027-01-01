@@ -125,8 +125,15 @@ const SchoolSchema = new Schema(
     rollSubmittedAt: { type: String, default: '' },
     rollSubmissions: { type: Schema.Types.Mixed, default: () => ({}) },
     publishedSections: {
-      '10b': { type: Boolean, default: false },
-      '11a': { type: Boolean, default: false },
+      type: Schema.Types.Mixed,
+      default: () => ({ '10b': false, '11a': false }),
+    },
+    classSections: {
+      type: [Schema.Types.Mixed],
+      default: () => [
+        { key: '10b', label: 'Class X-B', track: 'Core Sciences', capacity: 40, sortOrder: 1 },
+        { key: '11a', label: 'Class XI-A', track: 'Senior Track', capacity: 40, sortOrder: 2 },
+      ],
     },
     timetable: { type: Schema.Types.Mixed, default: null },
     settings: { type: SchoolSettingsSchema, default: () => ({}) },
@@ -213,8 +220,17 @@ const StudentSchema = new Schema(
     afternoonBus: { type: String, default: 'Route #04 · 3:35 PM' },
     guardians: { type: [GuardianSchema], default: [] },
     courses: { type: [CourseGradeSchema], default: [] },
+    examRecords: { type: [Schema.Types.Mixed], default: [] },
     attendanceHistory: { type: [AttendanceHistorySchema], default: [] },
     advisorNotes: { type: [String], default: [] },
+    academicStatus: {
+      type: String,
+      enum: ['active', 'promoted', 'alumni', 'withdrawn'],
+      default: 'active',
+    },
+    archived: { type: Boolean, default: false },
+    alumniBatchYear: { type: String, default: '' },
+    promotionHistory: { type: [Schema.Types.Mixed], default: [] },
     excursionFeePaid: { type: Boolean, default: false },
     excursionFeePaidAt: { type: String, default: '' },
     excursionSlipSigned: { type: Boolean, default: false },
@@ -284,7 +300,7 @@ AttendanceLogSchema.index({ schoolId: 1, date: 1, section: 1 }, { unique: true }
 const GradebookEntrySchema = new Schema(
   {
     schoolId: { type: String, required: true, index: true },
-    section: { type: String, enum: ['10b', '11a'], required: true },
+    section: { type: String, required: true },
     studentId: { type: String, required: true },
     name: { type: String, required: true },
     code: { type: String, required: true },
@@ -352,7 +368,7 @@ const AssignmentSchema = new Schema(
   {
     schoolId: { type: String, required: true, index: true },
     id: { type: String, required: true },
-    section: { type: String, enum: ['10b', '11a'], required: true },
+    section: { type: String, required: true },
     subject: { type: String, required: true },
     title: { type: String, required: true },
     instructions: { type: String, default: '' },
@@ -402,7 +418,7 @@ const NoticeSchema = new Schema(
       enum: ['all', 'staff', 'students', 'parents'],
       default: 'all',
     },
-    section: { type: String, enum: ['all', '10b', '11a'], default: 'all' },
+    section: { type: String, default: 'all' },
     priority: { type: String, enum: ['Normal', 'Urgent', 'Holiday'], default: 'Normal' },
     authorId: { type: String, default: '' },
     authorName: { type: String, required: true },
@@ -483,6 +499,32 @@ const MessageSchema = new Schema(
 MessageSchema.index({ schoolId: 1, id: 1 }, { unique: true });
 MessageSchema.index({ schoolId: 1, conversationId: 1, createdAtIso: 1 });
 
+const NotificationLogSchema = new Schema(
+  {
+    schoolId: { type: String, required: true, index: true },
+    id: { type: String, required: true },
+    channel: {
+      type: String,
+      enum: ['in_app', 'email', 'sms', 'whatsapp', 'push'],
+      required: true,
+    },
+    audience: { type: String, default: 'all' },
+    title: { type: String, required: true },
+    body: { type: String, required: true },
+    recipientCount: { type: Number, default: 0 },
+    status: {
+      type: String,
+      enum: ['sent', 'queued_pending_provider', 'failed'],
+      default: 'queued_pending_provider',
+    },
+    providerMessage: { type: String, default: '' },
+    createdBy: { type: String, default: '' },
+    createdAtIso: { type: String, default: () => new Date().toISOString() },
+  },
+  { timestamps: true }
+);
+NotificationLogSchema.index({ schoolId: 1, id: 1 }, { unique: true });
+
 export const SchoolModel =
   mongoose.models.School || mongoose.model('School', SchoolSchema);
 export const StudentModel =
@@ -511,3 +553,6 @@ export const MessageModel =
   mongoose.models.Message || mongoose.model('Message', MessageSchema);
 export const AttendanceLogModel =
   mongoose.models.AttendanceLog || mongoose.model('AttendanceLog', AttendanceLogSchema);
+export const NotificationLogModel =
+  mongoose.models.NotificationLog || mongoose.model('NotificationLog', NotificationLogSchema);
+
