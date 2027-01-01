@@ -177,12 +177,23 @@ export function CampusProvider({ children }) {
       } catch {
         targetOrigin = targetUrl;
       }
+      const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
       setIsOnline(false);
       const err = new Error(
-        `You appear to be offline or cannot reach ${targetOrigin}.`
+        browserOffline
+          ? 'You appear to be offline. Check your internet connection and try again.'
+          : `Server (${targetOrigin}) is waking up or restarting. This usually clears within a minute — retrying automatically.`
       );
       err.cause = networkErr;
       err.status = 0;
+      throw err;
+    }
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      setIsOnline(false);
+      const err = new Error(
+        'Server is waking up or temporarily unavailable. Please wait a few seconds and try again.'
+      );
+      err.status = res.status;
       throw err;
     }
     setIsOnline(true);
@@ -1059,7 +1070,7 @@ export function CampusProvider({ children }) {
         probing = false;
       }
     };
-    const timer = window.setInterval(checkRecovery, 8000);
+    const timer = window.setInterval(checkRecovery, 5000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);

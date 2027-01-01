@@ -49,14 +49,22 @@ export function OfflineSyncBar({ providerMode = false, externalOpen, onExternalC
   let bannerText = '';
 
   if (!isOnline) {
+    const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
     bannerClasses =
       'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/80 text-amber-950 dark:text-amber-100';
-    iconName = 'cloud_off';
-    bannerText = providerMode
-      ? 'Offline mode — showing cached school portfolio. Changes require internet.'
-      : pendingCount > 0
-        ? `Offline mode — ${pendingCount} change${pendingCount === 1 ? '' : 's'} saved on this device. Will sync automatically when internet returns.`
-        : 'Offline mode — working from cached school data. Updates will save locally and sync automatically.';
+    iconName = browserOffline ? 'cloud_off' : 'sync';
+    iconSpin = !browserOffline;
+    bannerText = !browserOffline
+      ? providerMode
+        ? 'Server is waking up — reconnecting automatically. Showing cached school portfolio.'
+        : pendingCount > 0
+          ? `Server is waking up — ${pendingCount} change${pendingCount === 1 ? '' : 's'} saved on this device and will sync automatically.`
+          : 'Server is waking up or restarting — reconnecting automatically.'
+      : providerMode
+        ? 'Offline mode — showing cached school portfolio. Changes require internet.'
+        : pendingCount > 0
+          ? `Offline mode — ${pendingCount} change${pendingCount === 1 ? '' : 's'} saved on this device. Will sync automatically when internet returns.`
+          : 'Offline mode — working from cached school data. Updates will save locally and sync automatically.';
   } else if (syncPausedReason === 'session-expired') {
     bannerClasses =
       'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/80 text-amber-950 dark:text-amber-100';
