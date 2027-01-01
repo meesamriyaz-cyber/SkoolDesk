@@ -10,6 +10,11 @@ import {
   isSchoolModuleLicensed,
 } from '../moduleRegistry.js';
 import { listTransactionsBySchool } from '../payments/paymentStore.js';
+import { emitToSchool } from '../../wsHub.js';
+import {
+  ACCOUNTING_IMPORT_ENTITIES,
+  applyAccountingBulkImport,
+} from './accountingImport.js';
 import {
   getSchoolLedger,
   isPeriodLocked,
@@ -758,6 +763,49 @@ export function createAccountingRouter() {
       await saveSchoolLedger(req.auth.schoolId, ledger);
     }
     res.json({ lockedPeriods: ledger.lockedPeriods });
+  });
+
+  // Bulk Data Import (Vendors, Chart of Accounts, Payroll Structures, Fixed Assets)
+  router.post('/import/:entity/preview', async (req, res) => {
+    try {
+      const entity = cleanStr(req.params.entity, 32).toLowerCase();
+      if (!ACCOUNTING_IMPORT_ENTITIES.has(entity)) {
+        return res.status(400).json({ error: `Unsupported accounting import entity: ${entity}` });
+      }
+      const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      const duplicateMode = req.body?.duplicateMode === 'update' ? 'update' : 'skip';
+      const ledger = await getSchoolLedger(req.auth.schoolId);
+      const result = applyAccountingBulkImport(ledger, req.schoolRecord, entity, rows, {
+        dryRun: true,
+        duplicateMode,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err?.message || 'Unable to preview accounting import.' });
+    }
+  });
+
+  router.post('/import/:entity/commit', async (req, res) => {
+    try {
+      const entity = cleanStr(req.params.entity, 32).toLowerCase();
+      if (!ACCOUNTING_IMPORT_ENTITIES.has(entity)) {
+        return res.status(400).json({ error: `Unsupported accounting import entity: ${entity}` });
+      }
+      const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      const duplicateMode = req.body?.duplicateMode === 'update' ? 'update' : 'skip';
+      const ledger = await getSchoolLedger(req.auth.schoolId);
+      const result = applyAccountingBulkImport(ledger, req.schoolRecord, entity, rows, {
+        dryRun: false,
+        duplicateMode,
+      });
+      if (result.changed) {
+        await saveSchoolLedger(req.auth.schoolId, ledger);
+        emitToSchool(req.auth.schoolId, { type: 'workspace:updated', resource: 'accounting' });
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err?.message || 'Unable to commit accounting import.' });
+    }
   });
 
   return router;

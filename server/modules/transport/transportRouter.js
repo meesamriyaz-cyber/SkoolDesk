@@ -15,6 +15,7 @@ import {
   isSchoolModuleLicensed,
 } from '../moduleRegistry.js';
 import { getDefaultSchoolCenter } from './defaults.js';
+import { applyTransportBulkImport } from './transportImport.js';
 import { getSchoolTransport, saveSchoolTransport } from './transportStore.js';
 
 const VALID_BUS_STATUSES = new Set(['on_route', 'delayed', 'parked', 'completed']);
@@ -595,6 +596,63 @@ export function createTransportRouter() {
         res.json({ overview: payload });
       } catch (err) {
         res.status(500).json({ error: err?.message || 'Unable to resolve alert.' });
+      }
+    }
+  );
+
+  // Bulk Data Import (Fleet Buses & Routes)
+  router.post(
+    '/import/:entity/preview',
+    requireAuth,
+    requireSchoolTenant,
+    requireRoles('school_admin', 'admin'),
+    ensureTransportAccess,
+    async (req, res) => {
+      try {
+        const entity = cleanStr(req.params.entity, 32).toLowerCase();
+        if (entity !== 'buses') {
+          return res.status(400).json({ error: `Unsupported transport import entity: ${entity}` });
+        }
+        const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+        const duplicateMode = req.body?.duplicateMode === 'update' ? 'update' : 'skip';
+        const state = await getSchoolTransport(req.auth.schoolId);
+        const result = applyTransportBulkImport(state, req.auth.schoolId, entity, rows, {
+          dryRun: true,
+          duplicateMode,
+        });
+        res.json(result);
+      } catch (err) {
+        res.status(400).json({ error: err?.message || 'Unable to preview transport import.' });
+      }
+    }
+  );
+
+  router.post(
+    '/import/:entity/commit',
+    requireAuth,
+    requireSchoolTenant,
+    requireRoles('school_admin', 'admin'),
+    ensureTransportAccess,
+    async (req, res) => {
+      try {
+        const entity = cleanStr(req.params.entity, 32).toLowerCase();
+        if (entity !== 'buses') {
+          return res.status(400).json({ error: `Unsupported transport import entity: ${entity}` });
+        }
+        const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+        const duplicateMode = req.body?.duplicateMode === 'update' ? 'update' : 'skip';
+        const state = await getSchoolTransport(req.auth.schoolId);
+        const result = applyTransportBulkImport(state, req.auth.schoolId, entity, rows, {
+          dryRun: false,
+          duplicateMode,
+        });
+        if (result.changed) {
+          await saveSchoolTransport(req.auth.schoolId, state);
+          emitToSchool(req.auth.schoolId, { type: 'transport:updated' });
+        }
+        res.json(result);
+      } catch (err) {
+        res.status(400).json({ error: err?.message || 'Unable to commit transport import.' });
       }
     }
   );

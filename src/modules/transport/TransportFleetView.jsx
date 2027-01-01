@@ -9,6 +9,8 @@ import {
 } from '../../utils/offlineStore';
 import { BusFormModal } from './BusFormModal';
 import { TransportMap } from './TransportMap';
+import { BulkImportModal } from '../../components/BulkImportModal';
+import { TRANSPORT_IMPORT_KEYS } from '../../utils/importSchemas';
 
 const BUS_STATUS_STYLES = {
   on_route: 'bg-success-container text-on-success-container',
@@ -94,6 +96,7 @@ export function TransportFleetView() {
   const [selectedBusId, setSelectedBusId] = useState('');
   const [activeTab, setActiveTab] = useState('routes'); // 'routes' | 'boarding' | 'alerts'
   const [busModalOpen, setBusModalOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [editingBus, setEditingBus] = useState(null);
   const [confirmDeleteBusId, setConfirmDeleteBusId] = useState('');
   const [gpsBusy, setGpsBusy] = useState(false);
@@ -474,19 +477,31 @@ export function TransportFleetView() {
             <span>{overviewQuery.isFetching ? 'Syncing…' : 'Refresh'}</span>
           </button>
           {isManager && (
-            <button
-              type="button"
-              onClick={() => {
-                setEditingBus(null);
-                setBusModalOpen(true);
-              }}
-              className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-primary text-light-on-primary font-body text-label-md cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                add
-              </span>
-              <span>Add bus</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full border border-light-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container font-body text-label-md cursor-pointer hover:bg-light-surface-container-low"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  upload_file
+                </span>
+                <span>Import buses</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingBus(null);
+                  setBusModalOpen(true);
+                }}
+                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-primary text-light-on-primary font-body text-label-md cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  add
+                </span>
+                <span>Add bus</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -962,6 +977,13 @@ export function TransportFleetView() {
         }}
         onSave={(payload) => saveBusMutation.mutate(payload)}
         saving={saveBusMutation.isPending}
+      />
+      <BulkImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        initialEntity="buses"
+        entityKeys={TRANSPORT_IMPORT_KEYS}
+        onComplete={() => overviewQuery.refetch()}
       />
     </main>
   );

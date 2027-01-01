@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useCampus } from '../context/CampusContext';
 import { downloadSafeCsv } from '../utils/csv';
 import { applyColumnMapping, parseDelimitedText } from '../utils/csvParse';
-import { autoMapHeaders, IMPORT_SCHEMAS } from '../utils/importSchemas';
+import { autoMapHeaders, CORE_IMPORT_KEYS, IMPORT_SCHEMAS } from '../utils/importSchemas';
 
 const CHUNK_SIZE = 150;
 
@@ -20,14 +20,22 @@ const ACTION_LABEL = {
   error: 'Error',
 };
 
-export function BulkImportModal({ open, onClose, initialEntity = 'students' }) {
+export function BulkImportModal({
+  open,
+  onClose,
+  initialEntity = 'students',
+  entityKeys = CORE_IMPORT_KEYS,
+  onComplete,
+}) {
   const { role, activeSchool, apiRequest, refreshWorkspace, showToast } = useCampus();
   const fileInputRef = useRef(null);
 
   const allowedEntities = useMemo(
     () =>
-      Object.values(IMPORT_SCHEMAS).filter((schema) => schema.allowedRoles.includes(role)),
-    [role]
+      entityKeys
+        .map((key) => IMPORT_SCHEMAS[key])
+        .filter((schema) => schema && schema.allowedRoles.includes(role)),
+    [entityKeys, role]
   );
 
   const [entityKey, setEntityKey] = useState(initialEntity);
@@ -135,9 +143,10 @@ export function BulkImportModal({ open, onClose, initialEntity = 'students' }) {
       const allResults = [];
       let lastLimit = null;
 
+      const basePath = schema.apiBasePath || `/api/import/${schema.key}`;
       for (let i = 0; i < mappedRows.length; i += CHUNK_SIZE) {
         const chunk = mappedRows.slice(i, i + CHUNK_SIZE);
-        const res = await apiRequest(`/api/import/${schema.key}/preview`, {
+        const res = await apiRequest(`${basePath}/preview`, {
           method: 'POST',
           body: JSON.stringify({ rows: chunk, duplicateMode: effectiveMode }),
         });
@@ -175,9 +184,10 @@ export function BulkImportModal({ open, onClose, initialEntity = 'students' }) {
       };
       const allResults = [];
 
+      const basePath = schema.apiBasePath || `/api/import/${schema.key}`;
       for (let i = 0; i < mappedRows.length; i += CHUNK_SIZE) {
         const chunk = mappedRows.slice(i, i + CHUNK_SIZE);
-        const res = await apiRequest(`/api/import/${schema.key}/commit`, {
+        const res = await apiRequest(`${basePath}/commit`, {
           method: 'POST',
           body: JSON.stringify({ rows: chunk, duplicateMode }),
         });
@@ -192,7 +202,11 @@ export function BulkImportModal({ open, onClose, initialEntity = 'students' }) {
 
       setCommitResult({ summary: aggSummary, results: allResults });
       setStep('done');
-      await refreshWorkspace({ silent: true });
+      if (typeof onComplete === 'function') {
+        await onComplete(aggSummary, schema.key);
+      } else {
+        await refreshWorkspace({ silent: true });
+      }
       showToast(
         `Imported ${schema.shortLabel}: ${aggSummary.createdCount} created, ${aggSummary.updatedCount} updated.`
       );

@@ -14,6 +14,8 @@ import { PayrollTab } from './PayrollTab';
 import { ReconcileTab } from './ReconcileTab';
 import { ReportsTab } from './ReportsTab';
 import { VouchersTab } from './VouchersTab';
+import { BulkImportModal } from '../../components/BulkImportModal';
+import { ACCOUNTING_IMPORT_KEYS } from '../../utils/importSchemas';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -42,6 +44,8 @@ export function AccountingSuiteView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [usingCacheAt, setUsingCacheAt] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
+  const [importEntity, setImportEntity] = useState('vendors');
 
   const [overview, setOverview] = useState(null);
   const [accounts, setAccounts] = useState([]);
@@ -441,6 +445,21 @@ export function AccountingSuiteView() {
           />
           <button
             type="button"
+            onClick={() => {
+              const target =
+                tab === 'payroll' ? 'payroll' : tab === 'assets' ? 'assets' : 'vendors';
+              setImportEntity(target);
+              setImportOpen(true);
+            }}
+            className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full border border-light-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container font-body text-label-md cursor-pointer hover:bg-light-surface-container-low"
+          >
+            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+              upload_file
+            </span>
+            <span>Import CSV</span>
+          </button>
+          <button
+            type="button"
             disabled={isLocked}
             onClick={handleLockPeriod}
             className="px-gutter-md py-gutter-xs rounded-full border border-light-outline-variant font-body text-label-md cursor-pointer disabled:opacity-60"
@@ -612,6 +631,13 @@ export function AccountingSuiteView() {
           showToast={showToast}
         />
       )}
+      <BulkImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        initialEntity={importEntity}
+        entityKeys={ACCOUNTING_IMPORT_KEYS}
+        onComplete={loadAll}
+      />
     </main>
   );
 }
