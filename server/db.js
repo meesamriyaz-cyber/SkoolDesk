@@ -1143,11 +1143,9 @@ export async function createSchoolUserInDb(schoolId, input, passwordHash = '') {
     if (billing.enforceSeatLimit && billing.staffSeatLimit > 0) {
       const currentStaffCount =
         dbMode === 'mongodb'
-          ? await SchoolUserModel.countDocuments({
-              schoolId: safeSchoolId,
-              role: { $in: staffRoles },
-              status: { $ne: 'Disabled' },
-            })
+          ? (await SchoolUserModel.find({ schoolId: safeSchoolId }).select('role status').lean()).filter(
+              (u) => staffRoles.includes(u.role) && u.status !== 'Disabled'
+            ).length
           : localState.users.filter(
               (u) =>
                 u.schoolId === safeSchoolId &&
@@ -2516,7 +2514,7 @@ export async function getWorkspaceSnapshot(schoolId, auth = null) {
     ] = await Promise.all([
       SchoolModel.findOne({ id: safeId }).lean(),
       TriageItemModel.find({ schoolId: safeId }).lean(),
-      StudentModel.find({ schoolId: safeId, archived: { $ne: true } }).sort({ createdAt: -1 }).lean(),
+      StudentModel.find({ schoolId: safeId }).sort({ createdAt: -1 }).lean(),
       RollStudentModel.find({ schoolId: safeId }).sort({ id: 1 }).lean(),
       GradebookEntryModel.find({ schoolId: safeId }).lean(),
       FeeInvoiceModel.find({ schoolId: safeId }).sort({ createdAt: -1 }).lean(),
@@ -2538,7 +2536,7 @@ export async function getWorkspaceSnapshot(schoolId, auth = null) {
       envPasscode,
       schools,
       triageItems: triage.map(stripMongoFields),
-      students: students.map(stripMongoFields),
+      students: students.filter((s) => !s.archived).map(stripMongoFields),
       rollStudents: rollStudents.map(stripMongoFields),
       grade10b: gradeRows.filter((r) => r.section === '10b').map(stripMongoFields),
       grade11a: gradeRows.filter((r) => r.section === '11a').map(stripMongoFields),
@@ -7123,11 +7121,9 @@ export async function promoteOrGraduateStudentsInDb(schoolId, options = {}) {
   let updatedCount = 0;
 
   if (dbMode === 'mongodb') {
-    const docs = await StudentModel.find({
-      schoolId: safeSchoolId,
-      id: { $in: studentIds },
-      archived: { $ne: true },
-    }).lean();
+    const allSchoolStudents = await StudentModel.find({ schoolId: safeSchoolId }).lean();
+    const idSet = new Set(studentIds);
+    const docs = allSchoolStudents.filter((stu) => idSet.has(stu.id) && !stu.archived);
 
     for (const stu of docs) {
       const history = Array.isArray(stu.promotionHistory) ? [...stu.promotionHistory] : [];
@@ -7259,9 +7255,9 @@ export async function countRecipientsForAudienceInDb(schoolId, audience = 'all')
   const aud = cleanString(audience || 'all', 24).toLowerCase();
   let users = [];
   if (dbMode === 'mongodb') {
-    users = await SchoolUserModel.find({ schoolId: safeSchoolId, status: { $ne: 'Disabled' } })
-      .select('role')
-      .lean();
+    users = (
+      await SchoolUserModel.find({ schoolId: safeSchoolId }).select('role status').lean()
+    ).filter((u) => u.status !== 'Disabled');
   } else {
     users = (localState.users || []).filter(
       (u) => u.schoolId === safeSchoolId && u.status !== 'Disabled'
@@ -7280,9 +7276,9 @@ export async function getRecipientEmailsForAudienceInDb(schoolId, audience = 'al
   const aud = cleanString(audience || 'all', 24).toLowerCase();
   let users = [];
   if (dbMode === 'mongodb') {
-    users = await SchoolUserModel.find({ schoolId: safeSchoolId, status: { $ne: 'Disabled' } })
-      .select('role email')
-      .lean();
+    users = (
+      await SchoolUserModel.find({ schoolId: safeSchoolId }).select('role email status').lean()
+    ).filter((u) => u.status !== 'Disabled');
   } else {
     users = (localState.users || []).filter(
       (u) => u.schoolId === safeSchoolId && u.status !== 'Disabled'
