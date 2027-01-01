@@ -79,6 +79,7 @@ import {
   resetTimetableInDb,
   resetWorkspaceInDb,
   restoreAlumniStudentInDb,
+  seedDemoDataForTrialSchoolInDb,
   setSchoolUserPasswordHash,
   signParentSlipInDb,
   submitAssignmentInDb,
@@ -559,6 +560,27 @@ router.patch(
       disconnectSchoolSockets(req.params.id, 'School workspace suspended.');
     }
     res.json(updated);
+  })
+);
+
+router.post(
+  '/platform/schools/:id/seed-demo',
+  requireAuth,
+  requireRoles('saas_admin'),
+  asyncHandler(async (req, res) => {
+    const school = await getSchoolRecord(req.params.id);
+    if (!school) {
+      return res.status(404).json({ error: 'Customer school not found.' });
+    }
+    const schoolStatus = school.billing?.status || school.status || 'Active';
+    if (schoolStatus !== 'Trial') {
+      return res.status(403).json({
+        error: 'Sample demo data can only be loaded into Trial schools to protect live records.',
+      });
+    }
+    const result = await seedDemoDataForTrialSchoolInDb(req.params.id);
+    emitToSchool(req.params.id, { type: 'workspace:updated', resource: 'all' });
+    return res.json(result);
   })
 );
 

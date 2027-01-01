@@ -44,6 +44,7 @@ import {
   SEED_TRIAGE_ITEMS,
   SEED_USERS,
 } from './seedData.js';
+import { buildTrialDemoPack } from './demoPack.js';
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const LOCAL_STORE_FILE = path.join(DATA_DIR, 'campuscare-store.json');
@@ -1554,8 +1555,128 @@ export async function createCustomerSchoolInDb(input, rolePasscodes = {}) {
     persistLocalStore();
   }
 
+  if (Boolean(input.includeSampleData) && billing.status === 'Trial') {
+    const seeded = await seedDemoDataForTrialSchoolInDb(id);
+    return {
+      school: seeded?.school || stripMongoFields(newSchool),
+      schools: seeded?.schools || (await getSchoolsDirectory()),
+      platform: seeded?.platform || (await getPlatformOverviewInDb()),
+      demoSeeded: true,
+      counts: seeded?.counts || null,
+    };
+  }
+
   return {
     school: stripMongoFields(newSchool),
+    schools: await getSchoolsDirectory(),
+    platform: await getPlatformOverviewInDb(),
+    demoSeeded: false,
+    counts: null,
+  };
+}
+
+export async function seedDemoDataForTrialSchoolInDb(schoolId) {
+  const safeSchoolId = cleanString(schoolId, 60);
+  const existingSchool = await getSchoolRecord(safeSchoolId);
+  if (!existingSchool) return null;
+
+  const schoolStatus = existingSchool.billing?.status || existingSchool.status || 'Active';
+  if (schoolStatus !== 'Trial') {
+    const err = new Error(
+      'Sample demo data can only be loaded into Trial schools to protect live records.'
+    );
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const existingUsers =
+    dbMode === 'mongodb'
+      ? await SchoolUserModel.find({ schoolId: safeSchoolId }).lean()
+      : (localState.users || []).filter((u) => u.schoolId === safeSchoolId);
+
+  const pack = buildTrialDemoPack(existingSchool, existingUsers);
+
+  if (dbMode === 'mongodb') {
+    await Promise.all([
+      TriageItemModel.deleteMany({ schoolId: safeSchoolId }),
+      StudentModel.deleteMany({ schoolId: safeSchoolId }),
+      RollStudentModel.deleteMany({ schoolId: safeSchoolId }),
+      GradebookEntryModel.deleteMany({ schoolId: safeSchoolId }),
+      FeeInvoiceModel.deleteMany({ schoolId: safeSchoolId }),
+      AssignmentModel.deleteMany({ schoolId: safeSchoolId }),
+      LeaveRequestModel.deleteMany({ schoolId: safeSchoolId }),
+      NoticeModel.deleteMany({ schoolId: safeSchoolId }),
+      CareItemModel.deleteMany({ schoolId: safeSchoolId }),
+      AttendanceLogModel.deleteMany({ schoolId: safeSchoolId }),
+      ConversationModel.deleteMany({ schoolId: safeSchoolId }),
+      MessageModel.deleteMany({ schoolId: safeSchoolId }),
+      SchoolUserModel.deleteMany({ schoolId: safeSchoolId, id: { $regex: /^demo-u-/ } }),
+    ]);
+
+    await Promise.all([
+      SchoolModel.updateOne({ id: safeSchoolId }, { $set: pack.schoolPatch }),
+      pack.demoUsers.length ? SchoolUserModel.insertMany(pack.demoUsers) : Promise.resolve(),
+      pack.triageItems.length ? TriageItemModel.insertMany(pack.triageItems) : Promise.resolve(),
+      pack.students.length ? StudentModel.insertMany(pack.students) : Promise.resolve(),
+      pack.rollStudents.length ? RollStudentModel.insertMany(pack.rollStudents) : Promise.resolve(),
+      pack.gradebookEntries.length
+        ? GradebookEntryModel.insertMany(pack.gradebookEntries)
+        : Promise.resolve(),
+      pack.invoices.length ? FeeInvoiceModel.insertMany(pack.invoices) : Promise.resolve(),
+      pack.assignments.length ? AssignmentModel.insertMany(pack.assignments) : Promise.resolve(),
+      pack.leaveRequests.length ? LeaveRequestModel.insertMany(pack.leaveRequests) : Promise.resolve(),
+      pack.notices.length ? NoticeModel.insertMany(pack.notices) : Promise.resolve(),
+      pack.careItems.length ? CareItemModel.insertMany(pack.careItems) : Promise.resolve(),
+      pack.conversations.length ? ConversationModel.insertMany(pack.conversations) : Promise.resolve(),
+      pack.messages.length ? MessageModel.insertMany(pack.messages) : Promise.resolve(),
+    ]);
+  } else {
+    localState.triageItems = (localState.triageItems || []).filter((t) => t.schoolId !== safeSchoolId);
+    localState.students = (localState.students || []).filter((s) => s.schoolId !== safeSchoolId);
+    localState.rollStudents = (localState.rollStudents || []).filter((r) => r.schoolId !== safeSchoolId);
+    localState.gradebookEntries = (localState.gradebookEntries || []).filter(
+      (g) => g.schoolId !== safeSchoolId
+    );
+    localState.invoices = (localState.invoices || []).filter((i) => i.schoolId !== safeSchoolId);
+    localState.assignments = (localState.assignments || []).filter((a) => a.schoolId !== safeSchoolId);
+    localState.leaveRequests = (localState.leaveRequests || []).filter(
+      (l) => l.schoolId !== safeSchoolId
+    );
+    localState.notices = (localState.notices || []).filter((n) => n.schoolId !== safeSchoolId);
+    localState.careItems = (localState.careItems || []).filter((c) => c.schoolId !== safeSchoolId);
+    localState.attendanceLogs = (localState.attendanceLogs || []).filter(
+      (l) => l.schoolId !== safeSchoolId
+    );
+    localState.conversations = (localState.conversations || []).filter(
+      (c) => c.schoolId !== safeSchoolId
+    );
+    localState.messages = (localState.messages || []).filter((m) => m.schoolId !== safeSchoolId);
+    localState.users = (localState.users || []).filter(
+      (u) => !(u.schoolId === safeSchoolId && String(u.id || '').startsWith('demo-u-'))
+    );
+
+    localState.schools = localState.schools.map((s) =>
+      s.id === safeSchoolId ? { ...s, ...pack.schoolPatch } : s
+    );
+    localState.users.push(...pack.demoUsers);
+    localState.triageItems.push(...pack.triageItems);
+    localState.students.push(...pack.students);
+    localState.rollStudents.push(...pack.rollStudents);
+    localState.gradebookEntries.push(...pack.gradebookEntries);
+    localState.invoices.push(...pack.invoices);
+    localState.assignments.push(...pack.assignments);
+    localState.leaveRequests.push(...pack.leaveRequests);
+    localState.notices.push(...pack.notices);
+    localState.careItems.push(...pack.careItems);
+    localState.conversations.push(...pack.conversations);
+    localState.messages.push(...pack.messages);
+    persistLocalStore();
+  }
+
+  const updatedSchool = await getSchoolRecord(safeSchoolId);
+  return {
+    school: stripMongoFields(updatedSchool),
+    counts: pack.counts,
     schools: await getSchoolsDirectory(),
     platform: await getPlatformOverviewInDb(),
   };
@@ -4258,6 +4379,11 @@ export async function resetWorkspaceInDb(schoolId) {
   const safeSchoolId = cleanString(schoolId, 60);
   const seedSchool = SEED_SCHOOLS.find((s) => s.id === safeSchoolId);
   const existingSchool = await getSchoolRecord(safeSchoolId);
+  const existingStatus = existingSchool?.billing?.status || existingSchool?.status || 'Active';
+  if (!seedSchool && existingSchool && existingStatus === 'Trial') {
+    await seedDemoDataForTrialSchoolInDb(safeSchoolId);
+    return getWorkspaceSnapshot(safeSchoolId);
+  }
   const preservedHash = existingSchool?.adminPasscodeHash || '';
   const preservedRolePasscodes = existingSchool?.rolePasscodes || seedSchool?.rolePasscodes || {};
   const preservedBranding = existingSchool?.branding || seedSchool?.branding || DEFAULT_BRANDING;

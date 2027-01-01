@@ -1308,7 +1308,11 @@ export function CampusProvider({ children }) {
       if (res.schools) {
         queryClient.setQueryData(['schools'], res.schools);
       }
-      showToast(`${res.school?.name} onboarded with custom theme & plan.`);
+      showToast(
+        res.demoSeeded
+          ? `${res.school?.name} onboarded with Kashmir Valley sample demo data.`
+          : `${res.school?.name} onboarded with custom theme & plan.`
+      );
     },
     onError: (err) => showToast(err.message || 'Unable to onboard customer school.'),
   });
@@ -1326,6 +1330,29 @@ export function CampusProvider({ children }) {
       showToast('Customer school theme & plan updated.');
     },
     onError: (err) => showToast(err.message || 'Unable to update customer school.'),
+  });
+
+  const seedTrialDemoDataMutation = useMutation({
+    mutationFn: (targetId) =>
+      apiRequest(`/api/platform/schools/${encodeURIComponent(targetId)}/seed-demo`, {
+        method: 'POST',
+      }),
+    onSuccess: (res) => {
+      if (res.platform) {
+        queryClient.setQueryData(['platformOverview'], res.platform);
+      }
+      if (res.schools) {
+        queryClient.setQueryData(['schools'], res.schools);
+      }
+      queryClient.invalidateQueries({ queryKey: ['workspace'] });
+      const label = res.school?.shortName || res.school?.name || 'Trial school';
+      const studentCount = res.counts?.students ?? 0;
+      const invoiceCount = res.counts?.invoices ?? 0;
+      showToast(
+        `Sample demo data loaded for ${label} (${studentCount} students, ${invoiceCount} fee challans).`
+      );
+    },
+    onError: (err) => showToast(err.message || 'Unable to load sample demo data.'),
   });
 
   // School Admin User Account Management Mutations
@@ -2691,6 +2718,7 @@ export function CampusProvider({ children }) {
     resetDemoMutation.isPending ||
     onboardCustomerSchoolMutation.isPending ||
     updateCustomerSchoolMutation.isPending ||
+    seedTrialDemoDataMutation.isPending ||
     createSchoolUserMutation.isPending ||
     updateSchoolUserMutation.isPending ||
     resetSchoolUserPasswordMutation.isPending ||
@@ -2762,6 +2790,7 @@ export function CampusProvider({ children }) {
         logout,
         onboardCustomerSchool: (payload) => onboardCustomerSchoolMutation.mutateAsync(payload),
         updateCustomerSchool: (payload) => updateCustomerSchoolMutation.mutateAsync(payload),
+        seedTrialDemoData: (schoolId) => seedTrialDemoDataMutation.mutateAsync(schoolId),
         createSchoolUser: (payload) => createSchoolUserMutation.mutateAsync(payload),
         updateSchoolUser: (userId, payload) =>
           updateSchoolUserMutation.mutateAsync({ userId, ...payload }),

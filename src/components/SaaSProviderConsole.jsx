@@ -83,6 +83,7 @@ const EMPTY_ONBOARD_FORM = {
     transportEnabled: false,
   },
   moduleEntitlements: createDefaultEntitlements(),
+  includeSampleData: false,
 };
 
 export function SaaSProviderConsole() {
@@ -93,6 +94,7 @@ export function SaaSProviderConsole() {
     refreshPlatform,
     onboardCustomerSchool,
     updateCustomerSchool,
+    seedTrialDemoData,
     switchSchool,
     setView,
     darkMode,
@@ -107,6 +109,7 @@ export function SaaSProviderConsole() {
   const [editingSchoolId, setEditingSchoolId] = useState('');
   const [onboardForm, setOnboardForm] = useState(EMPTY_ONBOARD_FORM);
   const [editForm, setEditForm] = useState(null);
+  const [demoConfirmSchool, setDemoConfirmSchool] = useState(null);
 
   const summary = platformOverview?.summary || {
     totalSchools: 0,
@@ -256,10 +259,24 @@ export function SaaSProviderConsole() {
       return;
     }
 
-    const res = await onboardCustomerSchool(onboardForm);
+    const res = await onboardCustomerSchool({
+      ...onboardForm,
+      includeSampleData:
+        onboardForm.billing?.status === 'Trial' && Boolean(onboardForm.includeSampleData),
+    });
     setOnboardForm(EMPTY_ONBOARD_FORM);
     if (res?.school) {
       startEditingSchool(res.school);
+    }
+  };
+
+  const handleConfirmSeedDemo = async () => {
+    if (!demoConfirmSchool?.id) return;
+    const targetId = demoConfirmSchool.id;
+    try {
+      await seedTrialDemoData(targetId);
+    } finally {
+      setDemoConfirmSchool(null);
     }
   };
 
@@ -669,6 +686,19 @@ export function SaaSProviderConsole() {
                           >
                             {isSuspended ? 'Reactivate' : 'Suspend'}
                           </button>
+                          {billing.status === 'Trial' && (
+                            <button
+                              type="button"
+                              disabled={isMutating}
+                              onClick={() => setDemoConfirmSchool(school)}
+                              className="px-gutter-sm py-1 rounded-full border border-[#143C33]/35 dark:border-[#9AD5C5]/40 bg-[#143C33]/8 dark:bg-[#9AD5C5]/10 text-[#143C33] dark:text-[#9AD5C5] font-body text-label-md cursor-pointer hover:opacity-90 disabled:opacity-40 inline-flex items-center gap-1"
+                            >
+                              <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+                                auto_fix_high
+                              </span>
+                              <span>Load Demo Data</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={isSuspended}
@@ -2082,6 +2112,64 @@ export function SaaSProviderConsole() {
                 </div>
               )}
 
+              {panelMode === 'onboard' && onboardForm.billing?.status === 'Trial' && (
+                <label className="rounded-lg border border-[#143C33]/25 dark:border-[#9AD5C5]/30 bg-[#143C33]/5 dark:bg-[#9AD5C5]/10 p-gutter-sm flex items-start gap-gutter-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(onboardForm.includeSampleData)}
+                    onChange={(e) =>
+                      setOnboardForm((prev) => ({
+                        ...prev,
+                        includeSampleData: e.target.checked,
+                      }))
+                    }
+                    className="mt-1 accent-[#143C33]"
+                  />
+                  <span className="flex flex-col gap-0.5">
+                    <span className="font-body text-label-md text-light-on-surface dark:text-dark-on-surface">
+                      Load Sample Demo Data (Trial only)
+                    </span>
+                    <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      Populates Kashmir Valley sample students, parents, teachers, attendance rolls, gradebook, fee challans, notices, and messages. Staff logins stay ready to use.
+                    </span>
+                  </span>
+                </label>
+              )}
+
+              {panelMode === 'edit' && editingSchoolMeta?.billing?.status === 'Trial' && (
+                <div className="rounded-lg border border-[#143C33]/25 dark:border-[#9AD5C5]/30 bg-[#143C33]/5 dark:bg-[#9AD5C5]/10 p-gutter-sm flex flex-col gap-gutter-xs">
+                  <div className="flex items-center justify-between gap-gutter-sm">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-body text-label-md text-light-on-surface dark:text-dark-on-surface">
+                        Trial Sample Data
+                      </span>
+                      <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Load or reset realistic Kashmir Valley demo records for this Trial school.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isMutating}
+                      onClick={() => setDemoConfirmSchool(editingSchoolMeta)}
+                      className="shrink-0 px-gutter-sm py-1.5 rounded-full border border-[#143C33]/40 dark:border-[#9AD5C5]/40 bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-[#143C33] dark:text-[#9AD5C5] font-body text-label-md cursor-pointer hover:opacity-90 disabled:opacity-40 inline-flex items-center gap-1"
+                    >
+                      <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                        auto_fix_high
+                      </span>
+                      <span>Load / Reset Demo Data</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {panelMode === 'edit' &&
+                editForm?.billing?.status === 'Trial' &&
+                editingSchoolMeta?.billing?.status !== 'Trial' && (
+                  <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    Save billing status as <strong>Trial</strong> first to unlock <strong>Load Sample Demo Data</strong>.
+                  </p>
+                )}
+
               <button
                 type="submit"
                 disabled={isMutating}
@@ -2095,6 +2183,58 @@ export function SaaSProviderConsole() {
           </aside>
         </div>
       </main>
+
+      {/* In-app Trial Demo Data Confirmation Modal */}
+      {demoConfirmSchool && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="seed-demo-modal-title"
+          className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-gutter-md"
+          onClick={() => setDemoConfirmSchool(null)}
+        >
+          <div
+            className="w-full max-w-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant rounded-xl p-gutter-xl flex flex-col gap-gutter-md shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-gutter-sm">
+              <div className="w-10 h-10 rounded-full bg-[#143C33]/12 text-[#143C33] dark:text-[#9AD5C5] flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                  auto_fix_high
+                </span>
+              </div>
+              <div className="flex flex-col gap-1">
+                <h2
+                  id="seed-demo-modal-title"
+                  className="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface"
+                >
+                  Load sample demo data for {demoConfirmSchool.shortName || demoConfirmSchool.name}?
+                </h2>
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  This replaces this Trial school&apos;s students, attendance rolls, gradebook marks, fee challans, assignments, leave requests, notices, care alerts, and demo messages with fresh Kashmir Valley sample records. Existing staff logins, theme, and billing settings are preserved.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-gutter-sm pt-gutter-xs">
+              <button
+                type="button"
+                onClick={() => setDemoConfirmSchool(null)}
+                className="px-gutter-lg py-gutter-xs rounded-full border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-body text-label-md cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={handleConfirmSeedDemo}
+                className="px-gutter-lg py-gutter-xs rounded-full bg-[#143C33] text-white font-body text-label-md cursor-pointer hover:opacity-95 disabled:opacity-50"
+              >
+                {isMutating ? 'Loading...' : 'Load Demo Data'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
